@@ -38,11 +38,13 @@ export class GameScene {
         this._turnEndRequested = false;
         this._turnAdvanceScheduled = false;
         this.canvasManager.setResizeCallback((w, h) => {
+            const oldH = this.terrain.height || h;
             const ratio = this.terrain.resize(w, h);
             if (ratio) {
                 this.tanks.forEach(t => {
                     t.x = Math.max(TANK_WIDTH / 2, Math.min(w - TANK_WIDTH / 2, t.x * ratio));
                     t.vx = 0;
+                    if (t.buried) t.y = t.y * h / oldH;
                     t.settleOnTerrain();
                 });
             }
@@ -499,10 +501,25 @@ export class GameScene {
         }
     }
 
+    // Tracer: print the angle and power of the shot where it landed (like the original).
+    _showTracerReadout(x, y, angle, power) {
+        const ft = new FloatingText(x, y - 14, `${Math.round(angle)}\u00b0 / ${Math.round(power)}`, '#93e7ff');
+        ft.rate = 0.004;   // ~4 s on screen
+        ft.rise = 12;
+        ft.outline = true;
+        this.texts.push(ft);
+        if (this.texts.length > MAX_TEXTS) this.texts.splice(0, this.texts.length - MAX_TEXTS);
+    }
+
     _createDirtMound(x, y, radius, damage, playSound = true) {
         if (playSound) this.audioSystem.playSFX('thud');
         this.terrain.build(x, y, radius);
         this.terrainSystem.markDirty();
+        // Any tank the new pile rises over gets buried where it stands (not pushed away/up).
+        this.tanks.forEach(t => {
+            if (t.hp <= 0 || Math.abs(t.x - x) > radius + TANK_WIDTH / 2) return;
+            t.buryIfCovered();
+        });
         // Dirt-colored particles
         for (let i = 0; i < 16; i++) {
             this._spawnParticle(x, y, Math.random() > 0.5 ? '#8b5a2b' : '#5c3a1b', Math.random() * 4 + 2);
@@ -640,6 +657,7 @@ export class GameScene {
             } else {
                 this._createExplosion(expX, expY, result.expRadius, result.damage, false);
             }
+            if (result.weaponId === 'tracer') this._showTracerReadout(expX, expY, result.launchAngle, result.launchPower);
             this._requestTurnEnd(900);
         } else if (result.type === 'outOfBounds') {
             this._requestTurnEnd(450);

@@ -31,6 +31,8 @@ export class Projectile {
         this.active = true;
         this._bounces = 0;
         this.owner = ownerTank;
+        this.launchAngle = angle;   // for readouts (Tracer)
+        this.launchPower = power;
         this._spawnX = x;
         this._spawnY = y;
         this._minTravel = options.minTravel ?? 34;
@@ -77,6 +79,10 @@ export class Projectile {
         const stepDist = Math.hypot(this.vx, this.vy);
         const steps = Math.max(1, Math.ceil(stepDist / SWEEP_STEP));
         const baseDistance = this.distance;
+        const sx0 = Math.floor(startX);
+        // A shot launched from inside a dirt pile (buried tank) should blow up right there
+        // instead of being snapped up to the surface, so the tank can dig itself out.
+        const startedInside = this.age <= 1 && sx0 >= 0 && sx0 < terrain.width && startY >= terrain.heightMap[sx0];
         let result = null;
 
         for (let s = 1; s <= steps; s++) {
@@ -100,7 +106,7 @@ export class Projectile {
 
             const tx = Math.floor(this.x);
             if (tx >= 0 && tx < terrain.width && this.y >= terrain.heightMap[tx]) {
-                this.y = terrain.heightMap[tx];   // impact exactly on the surface, not inside it
+                if (!startedInside) this.y = terrain.heightMap[tx];   // impact exactly on the surface, not inside it
                 result = this._handleCollision(eventBus);
                 break;
             }
@@ -128,8 +134,11 @@ export class Projectile {
             weaponId: this.typeId,
             terrainEffect: this.weapon?.terrainEffect || 'destroy',
             replaceDirt: !!this.weapon?.replaceDirt,
-            expRadius: this.weapon?.expRadius || 30,
-            damage: this.weapon?.damage || 15,
+            // `??` not `||`: a weapon with damage 0 (Tracer, Dirtball) must really deal 0.
+            expRadius: this.weapon?.expRadius ?? 30,
+            damage: this.weapon?.damage ?? 15,
+            launchAngle: this.launchAngle,
+            launchPower: this.launchPower,
             cameraShake: this.weapon?.cameraShake || 0,
         };
     }
