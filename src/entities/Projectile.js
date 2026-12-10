@@ -31,6 +31,8 @@ export class Projectile {
         this.active = true;
         this._bounces = 0;
         this.owner = ownerTank;
+        this.launchAngle = angle;   // for readouts (Tracer)
+        this.launchPower = power;
         this._spawnX = x;
         this._spawnY = y;
         this._minTravel = options.minTravel ?? 34;
@@ -132,8 +134,11 @@ export class Projectile {
             weaponId: this.typeId,
             terrainEffect: this.weapon?.terrainEffect || 'destroy',
             replaceDirt: !!this.weapon?.replaceDirt,
-            expRadius: this.weapon?.expRadius || 30,
-            damage: this.weapon?.damage || 15,
+            // `??` not `||`: a weapon with damage 0 (Tracer, Dirtball) must really deal 0.
+            expRadius: this.weapon?.expRadius ?? 30,
+            damage: this.weapon?.damage ?? 15,
+            launchAngle: this.launchAngle,
+            launchPower: this.launchPower,
             cameraShake: this.weapon?.cameraShake || 0,
         };
     }

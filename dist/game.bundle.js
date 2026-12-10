@@ -760,6 +760,8 @@
       this.active = true;
       this._bounces = 0;
       this.owner = ownerTank;
+      this.launchAngle = angle;
+      this.launchPower = power;
       this._spawnX = x;
       this._spawnY = y;
       this._minTravel = options.minTravel ?? 34;
@@ -851,8 +853,11 @@
         weaponId: this.typeId,
         terrainEffect: this.weapon?.terrainEffect || "destroy",
         replaceDirt: !!this.weapon?.replaceDirt,
-        expRadius: this.weapon?.expRadius || 30,
-        damage: this.weapon?.damage || 15,
+        // `??` not `||`: a weapon with damage 0 (Tracer, Dirtball) must really deal 0.
+        expRadius: this.weapon?.expRadius ?? 30,
+        damage: this.weapon?.damage ?? 15,
+        launchAngle: this.launchAngle,
+        launchPower: this.launchPower,
         cameraShake: this.weapon?.cameraShake || 0
       };
     }
@@ -2083,6 +2088,9 @@
       this.age = 0;
       this.isRing = false;
       this.radius = 0;
+      this.rate = 0.02;
+      this.rise = 30;
+      this.outline = false;
     }
     static ring(x, y, radius) {
       const ft = new _FloatingText(x, y, "", "#ffaa00");
@@ -2091,7 +2099,7 @@
       return ft;
     }
     update() {
-      this.age += 0.02;
+      this.age += this.rate;
     }
     draw(ctx) {
       if (this.age >= 1) return;
@@ -2105,7 +2113,13 @@
       } else {
         ctx.fillStyle = this.color;
         ctx.font = "bold 20px Arial";
-        ctx.fillText(this.text, this.x - 10, this.y - this.age * 30);
+        const ty = this.y - this.age * this.rise;
+        if (this.outline) {
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "rgba(0,0,0,0.75)";
+          ctx.strokeText(this.text, this.x - 10, ty);
+        }
+        ctx.fillText(this.text, this.x - 10, ty);
       }
       ctx.globalAlpha = 1;
     }
@@ -2573,6 +2587,15 @@
         this._spawnParticle(x1 + (x2 - x1) * pct, y1 + (y2 - y1) * pct, color, 2, 0, 0);
       }
     }
+    // Tracer: print the angle and power of the shot where it landed (like the original).
+    _showTracerReadout(x, y, angle, power) {
+      const ft = new FloatingText(x, y - 14, `${Math.round(angle)}\xB0 / ${Math.round(power)}`, "#93e7ff");
+      ft.rate = 4e-3;
+      ft.rise = 12;
+      ft.outline = true;
+      this.texts.push(ft);
+      if (this.texts.length > MAX_TEXTS) this.texts.splice(0, this.texts.length - MAX_TEXTS);
+    }
     _createDirtMound(x, y, radius, damage, playSound = true) {
       if (playSound) this.audioSystem.playSFX("thud");
       this.terrain.build(x, y, radius);
@@ -2701,6 +2724,7 @@
         } else {
           this._createExplosion(expX, expY, result.expRadius, result.damage, false);
         }
+        if (result.weaponId === "tracer") this._showTracerReadout(expX, expY, result.launchAngle, result.launchPower);
         this._requestTurnEnd(900);
       } else if (result.type === "outOfBounds") {
         this._requestTurnEnd(450);

@@ -41,6 +41,9 @@ export class FloatingText {
         this.age = 0;
         this.isRing = false;
         this.radius = 0;
+        this.rate = 0.02;      // aging speed (lower = stays longer)
+        this.rise = 30;        // how far the text floats up over its life
+        this.outline = false;  // dark outline for readability
     }
 
     static ring(x, y, radius) {
@@ -51,7 +54,7 @@ export class FloatingText {
     }
 
     update() {
-        this.age += 0.02;
+        this.age += this.rate;
     }
 
     draw(ctx) {
@@ -66,7 +69,13 @@ export class FloatingText {
         } else {
             ctx.fillStyle = this.color;
             ctx.font = 'bold 20px Arial';
-            ctx.fillText(this.text, this.x - 10, this.y - (this.age * 30));
+            const ty = this.y - (this.age * this.rise);
+            if (this.outline) {
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+                ctx.strokeText(this.text, this.x - 10, ty);
+            }
+            ctx.fillText(this.text, this.x - 10, ty);
         }
         ctx.globalAlpha = 1.0;
     }

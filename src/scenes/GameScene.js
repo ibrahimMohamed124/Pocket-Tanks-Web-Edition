@@ -501,6 +501,16 @@ export class GameScene {
         }
     }
 
+    // Tracer: print the angle and power of the shot where it landed (like the original).
+    _showTracerReadout(x, y, angle, power) {
+        const ft = new FloatingText(x, y - 14, `${Math.round(angle)}\u00b0 / ${Math.round(power)}`, '#93e7ff');
+        ft.rate = 0.004;   // ~4 s on screen
+        ft.rise = 12;
+        ft.outline = true;
+        this.texts.push(ft);
+        if (this.texts.length > MAX_TEXTS) this.texts.splice(0, this.texts.length - MAX_TEXTS);
+    }
+
     _createDirtMound(x, y, radius, damage, playSound = true) {
         if (playSound) this.audioSystem.playSFX('thud');
         this.terrain.build(x, y, radius);
@@ -647,6 +657,7 @@ export class GameScene {
             } else {
                 this._createExplosion(expX, expY, result.expRadius, result.damage, false);
             }
+            if (result.weaponId === 'tracer') this._showTracerReadout(expX, expY, result.launchAngle, result.launchPower);
             this._requestTurnEnd(900);
         } else if (result.type === 'outOfBounds') {
             this._requestTurnEnd(450);
