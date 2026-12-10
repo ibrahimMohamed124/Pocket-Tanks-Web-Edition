@@ -294,32 +294,55 @@
       tctx.lineTo(width, height);
       tctx.closePath();
       tctx.fill();
+      const hm = terrain.heightMap;
+      const gl = terrain.grassLine && terrain.grassLine.length === hm.length ? terrain.grassLine : hm;
+      const PILE_MIN = 2.5;
+      const isPile = (x) => gl[x] - hm[x] > PILE_MIN;
       const grassPat = tctx.createPattern(this._grassCanvas, "repeat");
+      const runs = (pred) => {
+        const out = [];
+        let a = -1;
+        for (let x = 0; x < width; x++) {
+          if (pred(x)) {
+            if (a < 0) a = x;
+          } else if (a >= 0) {
+            out.push([a, x - 1]);
+            a = -1;
+          }
+        }
+        if (a >= 0) out.push([a, width - 1]);
+        return out;
+      };
+      const grassRuns = runs((x) => !isPile(x));
+      const pathRun = (a, b, dy) => {
+        tctx.beginPath();
+        tctx.moveTo(a, hm[a] + dy);
+        for (let x = a + 1; x <= b; x++) tctx.lineTo(x, hm[x] + dy);
+      };
       tctx.save();
-      tctx.beginPath();
-      tctx.moveTo(0, terrain.heightMap[0] + GRASS_DEPTH * 0.5);
-      for (let x = 1; x < width; x++) tctx.lineTo(x, terrain.heightMap[x] + GRASS_DEPTH * 0.5);
-      tctx.lineWidth = GRASS_DEPTH;
-      tctx.lineCap = "round";
+      tctx.lineCap = "butt";
       tctx.lineJoin = "round";
-      tctx.strokeStyle = grassPat;
-      tctx.stroke();
+      for (const [a, b] of grassRuns) {
+        pathRun(a, b, GRASS_DEPTH * 0.5);
+        tctx.lineWidth = GRASS_DEPTH;
+        tctx.strokeStyle = grassPat;
+        tctx.stroke();
+      }
       tctx.restore();
-      tctx.beginPath();
-      tctx.moveTo(0, terrain.heightMap[0]);
-      for (let x = 1; x < width; x++) tctx.lineTo(x, terrain.heightMap[x]);
-      tctx.lineWidth = 3;
-      tctx.strokeStyle = "#90ef50";
-      tctx.stroke();
-      tctx.beginPath();
-      tctx.moveTo(0, terrain.heightMap[0] + 3);
-      for (let x = 1; x < width; x++) tctx.lineTo(x, terrain.heightMap[x] + 3);
-      tctx.lineWidth = 1.5;
-      tctx.strokeStyle = "rgba(30,120,10,0.6)";
-      tctx.stroke();
+      for (const [a, b] of grassRuns) {
+        pathRun(a, b, 0);
+        tctx.lineWidth = 3;
+        tctx.strokeStyle = "#90ef50";
+        tctx.stroke();
+        pathRun(a, b, 3);
+        tctx.lineWidth = 1.5;
+        tctx.strokeStyle = "rgba(30,120,10,0.6)";
+        tctx.stroke();
+      }
       tctx.save();
       for (let x = 8; x < width - 8; x += 7 + Math.floor((Math.sin(x * 0.3) + 1) * 4)) {
-        const ty = terrain.heightMap[x];
+        if (isPile(x)) continue;
+        const ty = hm[x];
         const tuftH = 4 + Math.sin(x * 0.7) * 2;
         tctx.strokeStyle = Math.sin(x) > 0 ? "#7de035" : "#5ab525";
         tctx.lineWidth = 1.2;
@@ -333,6 +356,32 @@
         tctx.stroke();
       }
       tctx.restore();
+      const pilePat = tctx.createPattern(this._dirtCanvas, "repeat");
+      for (const [a, b] of runs(isPile)) {
+        const a0 = Math.max(0, a - 1), b0 = Math.min(width - 1, b + 1);
+        tctx.beginPath();
+        tctx.moveTo(a0, hm[a0]);
+        for (let x = a0 + 1; x <= b0; x++) tctx.lineTo(x, hm[x]);
+        for (let x = b0; x >= a0; x--) tctx.lineTo(x, Math.max(gl[x], hm[x]) + GRASS_DEPTH);
+        tctx.closePath();
+        tctx.fillStyle = pilePat;
+        tctx.fill();
+        tctx.fillStyle = "rgba(150,95,48,0.42)";
+        tctx.fill();
+        tctx.lineJoin = "round";
+        tctx.beginPath();
+        tctx.moveTo(a0, hm[a0]);
+        for (let x = a0 + 1; x <= b0; x++) tctx.lineTo(x, hm[x] + (x % 5 === 0 ? 1 : 0));
+        tctx.lineWidth = 3;
+        tctx.strokeStyle = "#a8713b";
+        tctx.stroke();
+        tctx.beginPath();
+        tctx.moveTo(a0, hm[a0] + 3);
+        for (let x = a0 + 1; x <= b0; x++) tctx.lineTo(x, hm[x] + 3);
+        tctx.lineWidth = 1.5;
+        tctx.strokeStyle = "rgba(40,22,10,0.55)";
+        tctx.stroke();
+      }
       tctx.restore();
     }
   };
@@ -749,6 +798,8 @@
       const stepDist = Math.hypot(this.vx, this.vy);
       const steps = Math.max(1, Math.ceil(stepDist / SWEEP_STEP));
       const baseDistance = this.distance;
+      const sx0 = Math.floor(startX);
+      const startedInside = this.age <= 1 && sx0 >= 0 && sx0 < terrain.width && startY >= terrain.heightMap[sx0];
       let result = null;
       for (let s = 1; s <= steps; s++) {
         this.x = startX + this.vx * s / steps;
@@ -774,7 +825,7 @@
         }
         const tx = Math.floor(this.x);
         if (tx >= 0 && tx < terrain.width && this.y >= terrain.heightMap[tx]) {
-          this.y = terrain.heightMap[tx];
+          if (!startedInside) this.y = terrain.heightMap[tx];
           result = this._handleCollision(eventBus);
           break;
         }
@@ -1523,6 +1574,7 @@
       this.heightMap = [];
       this.target = [];
       this.velocity = [];
+      this.grassLine = [];
       this.meltActive = false;
       this.meltStart = 0;
       this.meltEnd = -1;
@@ -1543,6 +1595,7 @@
         this.heightMap[x] = this.clampY(base + y);
       }
       this.target = this.heightMap.slice();
+      this.grassLine = this.heightMap.slice();
       this.velocity = new Array(viewWidth).fill(0);
       this.meltActive = false;
       this.meltStart = 0;
@@ -1570,6 +1623,8 @@
       this.height = newHeight;
       this.heightMap = resample(this.heightMap).map((y) => this.clampY(y));
       this.target = resample(this.target.length ? this.target : this.heightMap).map((y) => this.clampY(y));
+      const oldGrass = this.grassLine.length ? this.grassLine : null;
+      this.grassLine = oldGrass ? resample(oldGrass).map((y, x) => Math.max(this.heightMap[x], this.clampY(y))) : this.heightMap.slice();
       this.velocity = new Array(newWidth).fill(0);
       this.meltActive = false;
       this.meltEnd = -1;
@@ -1634,6 +1689,7 @@
             changed = true;
           }
           this.velocity[x] = 0;
+          this._syncGrass(x);
           continue;
         }
         const dir = diff > 0 ? 1 : -1;
@@ -1642,6 +1698,7 @@
         this.velocity[x] = dir * speed;
         const step = Math.min(dist, speed * frameScale);
         this.heightMap[x] = this.clampY(this.heightMap[x] + dir * step);
+        this._syncGrass(x);
         changed = true;
         if (Math.abs(this.target[x] - this.heightMap[x]) > TERRAIN_MELT_EPSILON) {
           if (x < nextStart) nextStart = x;
@@ -1649,6 +1706,7 @@
         } else {
           this.heightMap[x] = this.target[x];
           this.velocity[x] = 0;
+          this._syncGrass(x);
         }
       }
       if (changed) this._eventBus.emit("terrain:changed", { from, to });
@@ -1661,6 +1719,12 @@
       return changed;
     }
     // --- Internal helpers ---
+    // Grass can only ever sit on the surface or be buried under dirt; once the surface drops
+    // below the old grass line (a crater), the grass line drops with it.
+    _syncGrass(x) {
+      if (this.grassLine.length !== this.heightMap.length) this.grassLine = this.heightMap.slice();
+      if (this.heightMap[x] > this.grassLine[x]) this.grassLine[x] = this.heightMap[x];
+    }
     _smoothRange(startX, endX, surface) {
       const from = Math.max(2, startX);
       const to = Math.min(this.width - 3, endX);
@@ -1735,14 +1799,33 @@
       this.vy = 0;
       this.tilt = 0;
       this.grounded = true;
+      this.buried = false;
       this._eventBus = eventBus;
       this._terrain = null;
     }
     setTerrain(terrain) {
       this._terrain = terrain;
     }
+    // Final (post-melt) surface height at the tank's centre column.
+    _coverY() {
+      const t = this._terrain;
+      const x = Math.max(0, Math.min(t.width - 1, Math.round(this.x)));
+      return t.target?.length ? t.target[x] : t.getHeightAt(this.x);
+    }
+    // Called when new dirt is piled on the tank. If the pile ends up above the hull the tank
+    // stays exactly where it is and gets buried, instead of being lifted onto the new surface.
+    buryIfCovered() {
+      if (this.hp <= 0 || !this._terrain || this.buried) return this.buried;
+      if (this._coverY() < this.y - TANK_HEIGHT * 0.5) {
+        this.buried = true;
+        this.vx = 0;
+        this.vy = 0;
+        this.grounded = true;
+      }
+      return this.buried;
+    }
     settleOnTerrain() {
-      if (!this._terrain) return;
+      if (!this._terrain || this.buried) return;
       const lx = this.x - TANK_WIDTH / 2 + 4;
       const rx = this.x + TANK_WIDTH / 2 - 4;
       const ly = this._terrain.getHeightAt(lx);
@@ -1781,6 +1864,16 @@
     }
     update() {
       if (this.hp <= 0 || !this._terrain) return;
+      if (this.buried) {
+        if (this._coverY() >= this.y - 2) {
+          this.buried = false;
+        } else {
+          this.vx = 0;
+          this.vy = 0;
+          this.grounded = true;
+          return;
+        }
+      }
       const supportFrac = this._supportedFraction();
       const slope = this._computeTilt();
       const slopeDeg = Math.abs(slope) * 180 / Math.PI;
@@ -1828,7 +1921,7 @@
       }
     }
     move(dir) {
-      if (this.fuel <= 0) return false;
+      if (this.buried || this.fuel <= 0) return false;
       const step = dir * MOVE_STEP;
       const newX = this.x + step;
       if (!this._terrain) return false;
@@ -1867,6 +1960,18 @@
     }
     draw(ctx, isCurrentPlayer, gameStatePlaying) {
       if (this.hp <= 0) return;
+      ctx.save();
+      if (this.buried && this._terrain) {
+        const hm = this._terrain.heightMap;
+        const w = Math.min(this._terrain.width, hm.length);
+        ctx.beginPath();
+        ctx.moveTo(0, -2e3);
+        ctx.lineTo(w, -2e3);
+        ctx.lineTo(w, hm[w - 1]);
+        for (let x = w - 1; x >= 0; x--) ctx.lineTo(x, hm[x]);
+        ctx.closePath();
+        ctx.clip();
+      }
       ctx.save();
       ctx.translate(this.x, this.y);
       ctx.rotate(this.tilt);
@@ -1924,6 +2029,7 @@
       ctx.beginPath();
       ctx.arc(0, 0, 8, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
       ctx.restore();
       ctx.restore();
       ctx.save();
@@ -2031,11 +2137,13 @@
       this._turnEndRequested = false;
       this._turnAdvanceScheduled = false;
       this.canvasManager.setResizeCallback((w, h) => {
+        const oldH = this.terrain.height || h;
         const ratio = this.terrain.resize(w, h);
         if (ratio) {
           this.tanks.forEach((t) => {
             t.x = Math.max(TANK_WIDTH / 2, Math.min(w - TANK_WIDTH / 2, t.x * ratio));
             t.vx = 0;
+            if (t.buried) t.y = t.y * h / oldH;
             t.settleOnTerrain();
           });
         }
@@ -2469,6 +2577,10 @@
       if (playSound) this.audioSystem.playSFX("thud");
       this.terrain.build(x, y, radius);
       this.terrainSystem.markDirty();
+      this.tanks.forEach((t) => {
+        if (t.hp <= 0 || Math.abs(t.x - x) > radius + TANK_WIDTH / 2) return;
+        t.buryIfCovered();
+      });
       for (let i = 0; i < 16; i++) {
         this._spawnParticle(x, y, Math.random() > 0.5 ? "#8b5a2b" : "#5c3a1b", Math.random() * 4 + 2);
       }

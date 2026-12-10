@@ -38,11 +38,13 @@ export class GameScene {
         this._turnEndRequested = false;
         this._turnAdvanceScheduled = false;
         this.canvasManager.setResizeCallback((w, h) => {
+            const oldH = this.terrain.height || h;
             const ratio = this.terrain.resize(w, h);
             if (ratio) {
                 this.tanks.forEach(t => {
                     t.x = Math.max(TANK_WIDTH / 2, Math.min(w - TANK_WIDTH / 2, t.x * ratio));
                     t.vx = 0;
+                    if (t.buried) t.y = t.y * h / oldH;
                     t.settleOnTerrain();
                 });
             }
@@ -503,6 +505,11 @@ export class GameScene {
         if (playSound) this.audioSystem.playSFX('thud');
         this.terrain.build(x, y, radius);
         this.terrainSystem.markDirty();
+        // Any tank the new pile rises over gets buried where it stands (not pushed away/up).
+        this.tanks.forEach(t => {
+            if (t.hp <= 0 || Math.abs(t.x - x) > radius + TANK_WIDTH / 2) return;
+            t.buryIfCovered();
+        });
         // Dirt-colored particles
         for (let i = 0; i < 16; i++) {
             this._spawnParticle(x, y, Math.random() > 0.5 ? '#8b5a2b' : '#5c3a1b', Math.random() * 4 + 2);

@@ -21,6 +21,10 @@ export class Terrain {
         this.heightMap = [];
         this.target = [];
         this.velocity = [];
+        // Y of the live grass line per column. Equal to heightMap on bare ground; sits BELOW
+        // heightMap where loose dirt (dirtball etc.) has been piled on top, so the renderer
+        // can draw that pile as plain dirt instead of grass-topped terrain.
+        this.grassLine = [];
         this.meltActive = false;
         this.meltStart = 0;
         this.meltEnd = -1;
@@ -43,6 +47,7 @@ export class Terrain {
             this.heightMap[x] = this.clampY(base + y);
         }
         this.target = this.heightMap.slice();
+        this.grassLine = this.heightMap.slice();
         this.velocity = new Array(viewWidth).fill(0);
         this.meltActive = false;
         this.meltStart = 0;
@@ -71,6 +76,10 @@ export class Terrain {
         this.height = newHeight;
         this.heightMap = resample(this.heightMap).map(y => this.clampY(y));
         this.target = resample(this.target.length ? this.target : this.heightMap).map(y => this.clampY(y));
+        const oldGrass = this.grassLine.length ? this.grassLine : null;
+        this.grassLine = oldGrass
+            ? resample(oldGrass).map((y, x) => Math.max(this.heightMap[x], this.clampY(y)))
+            : this.heightMap.slice();
         this.velocity = new Array(newWidth).fill(0);
         this.meltActive = false;
         this.meltEnd = -1;
@@ -141,6 +150,7 @@ export class Terrain {
             if (dist <= TERRAIN_MELT_EPSILON) {
                 if (this.heightMap[x] !== this.target[x]) { this.heightMap[x] = this.target[x]; changed = true; }
                 this.velocity[x] = 0;
+                this._syncGrass(x);
                 continue;
             }
 
@@ -150,6 +160,7 @@ export class Terrain {
             this.velocity[x] = dir * speed;
             const step = Math.min(dist, speed * frameScale);
             this.heightMap[x] = this.clampY(this.heightMap[x] + dir * step);
+            this._syncGrass(x);
             changed = true;
 
             if (Math.abs(this.target[x] - this.heightMap[x]) > TERRAIN_MELT_EPSILON) {
@@ -158,6 +169,7 @@ export class Terrain {
             } else {
                 this.heightMap[x] = this.target[x];
                 this.velocity[x] = 0;
+                this._syncGrass(x);
             }
         }
 
@@ -173,6 +185,13 @@ export class Terrain {
     }
 
     // --- Internal helpers ---
+    // Grass can only ever sit on the surface or be buried under dirt; once the surface drops
+    // below the old grass line (a crater), the grass line drops with it.
+    _syncGrass(x) {
+        if (this.grassLine.length !== this.heightMap.length) this.grassLine = this.heightMap.slice();
+        if (this.heightMap[x] > this.grassLine[x]) this.grassLine[x] = this.heightMap[x];
+    }
+
     _smoothRange(startX, endX, surface) {
         const from = Math.max(2, startX);
         const to = Math.min(this.width - 3, endX);
