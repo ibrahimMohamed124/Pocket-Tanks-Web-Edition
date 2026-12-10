@@ -1,0 +1,218 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { WeaponSystem, WEAPONS } from '../src/systems/WeaponSystem.js';
+import { Projectile } from '../src/entities/Projectile.js';
+import { EventBus } from '../src/core/EventBus.js';
+import { GameScene } from '../src/scenes/GameScene.js';
+import { MAX_PARTICLES, MAX_PROJECTILES, HAIL_PELLET_COUNT } from '../src/utils/constants.js';
+
+const flatTerrain = {
+    width: 600,
+    height: 400,
+    heightMap: new Array(600).fill(320),
+    getHeightAt: () => 320,
+};
+
+test('default weapon shop draft offers 20 unique weapons from the original core 30', () => {
+    const system = new WeaponSystem(new EventBus(), null);
+    const pool = system.getDraftPool();
+    const draft = system.createDraft(() => 0.37);
+    assert.equal(pool.length, 30);
+    assert.equal(draft.length, 20);
+    assert.equal(new Set(draft.map(weapon => weapon.id)).size, 20);
+    assert.equal(draft.some(weapon => weapon.id === 'shield'), false);
+});
+
+test('Tracer fires five labelled angle offsets for next-turn correction', () => {
+    const bus = new EventBus();
+    let payload;
+    bus.on('weapon:fireBurst', event => { payload = event; });
+    WEAPONS.tracer.onFire({ angle: 70, power: 50 }, bus);
+    assert.equal(payload.shots.length, 5);
+    assert.deepEqual(payload.shots.map(shot => shot.options.tracerOffset), [-10, -5, 0, 5, 10]);
+    assert.deepEqual(payload.shots.map(shot => shot.angle), [60, 65, 70, 75, 80]);
+});
+
+test('Zapper proximity hit terminates its projectile and cannot cause a second impact', () => {
+    const bus = new EventBus();
+    const owner = { isP1: true, hp: 1 };
+    const target = { isP1: false, hp: 1, x: 30, y: 0 };
+    let zapEvents = 0;
+    bus.on('weapon:zapper', () => { zapEvents += 1; });
+    const projectile = new Projectile(0, 0, 0, 50, 'zapper', WEAPONS.zapper, owner, {
+        vx: 0, vy: 0, minTravel: 0,
+    });
+    projectile.age = 8;
+    const result = projectile.update(flatTerrain, [owner, target], bus, () => {});
+    assert.equal(projectile.active, false);
+    assert.equal(result.type, 'customHandled');
+    assert.equal(zapEvents, 1);
+    assert.equal(projectile.update(flatTerrain, [owner, target], bus, () => {}), null);
+    assert.equal(zapEvents, 1);
+});
+
+test('Pineapple splits when it approaches a tank rather than waiting only for ground collision', () => {
+    const bus = new EventBus();
+    const owner = { isP1: true, hp: 1 };
+    const target = { isP1: false, hp: 1, x: 35, y: 0 };
+    let payload;
+    bus.on('weapon:pineapple', event => { payload = event; });
+    const projectile = new Projectile(0, 0, 0, 50, 'pineapple', WEAPONS.pineapple, owner, {
+        vx: 0, vy: 0, minTravel: 0,
+    });
+    projectile.age = 8;
+    const result = projectile.update(flatTerrain, [owner, target], bus, () => {});
+    assert.equal(projectile.active, false);
+    assert.equal(result.type, 'customHandled');
+    assert.equal(payload.target, target);
+    assert.equal(payload.proximity, true);
+});
+
+test('Hail Storm creates a dense field of 160 bouncing pellets', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.eventBus = new EventBus();
+    scene.projectiles = [];
+    scene._pendingShots = 0;
+    scene._fireZones = [];
+    scene._weaponUnsubs = [];
+    scene.weaponSystem = {
+        getWeapon: id => WEAPONS[id],
+        playSpecial() {},
+    };
+    scene.stateManager = { is: () => false };
+    scene._bindWeaponEvents();
+    scene.eventBus.emit('weapon:hailStorm', {
+        projectile: { x: 100, y: 100, owner: { isP1: true } },
+        weapon: WEAPONS.hailstorm,
+        pelletCount: HAIL_PELLET_COUNT,
+    });
+    assert.equal(scene.projectiles.length, 160);
+    assert.ok(scene.projectiles.every(projectile => projectile.typeId === '_hailbit'));
+    for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
+});
+
+test('special projectiles respect the global projectile cap', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({}));
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id] };
+    const spawned = scene._spawnFreeProjectile(100, 100, '_pinebit', null, { vx: 1, vy: 1 });
+    assert.equal(spawned, null);
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+});
+
+test('Napalm fire particles share the same hard cap as every other particle emitter', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.particles = [];
+    for (let i = 0; i < MAX_PARTICLES + 250; i++) scene._spawnFireParticle(i, i);
+    assert.equal(scene.particles.length, MAX_PARTICLES);
+});
+
+test('generic projectile collision retains its owner for score attribution', () => {
+    const owner = { isP1: true, hp: 1 };
+    const projectile = new Projectile(10, 10, 0, 50, 'singleshot', WEAPONS.singleshot, owner, {
+        vx: 0, vy: 0, minTravel: 0,
+    });
+    const result = projectile._handleCollision(new EventBus());
+    assert.equal(result.owner, owner);
+});
+
+test('ordinary tank-fired projectiles respect the same global projectile cap', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({}));
+    const tank = { x: 100, y: 100, tilt: 0, weapon: 'singleshot', angle: 45, power: 50 };
+    const spawned = scene._spawnProjectileFromTank(tank, 'singleshot');
+    assert.equal(spawned, null);
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+});
+
+test('Homing Worm carves below the terrain and rises under the nearest enemy', () => {
+    const bus = new EventBus();
+    const owner = { isP1: true, x: 100, y: 220 };
+    const target = { isP1: false, x: 160, y: 190 };
+    const explosions = [];
+    const scene = Object.create(GameScene.prototype);
+    scene.eventBus = bus;
+    scene._weaponUnsubs = [];
+    scene.weaponSystem = { playExplosion() {} };
+    scene.terrain = { getHeightAt: () => 200 };
+    scene.tanks = [owner, target];
+    scene._createExplosion = (...args) => explosions.push(args);
+    scene._requestTurnEnd = () => {};
+    scene._bindWeaponEvents();
+
+    bus.emit('weapon:tunnel', {
+        projectile: { x: 100, y: 220, vx: 4, owner },
+        weapon: { expRadius: 16, damage: 11 },
+        mode: 'homingworm',
+    });
+
+    assert.ok(explosions.length >= 13);
+    assert.ok(explosions.slice(0, -1).every(args => args[1] >= 209 && args[1] <= 213));
+    assert.equal(explosions.at(-1)[0], target.x);
+    assert.equal(explosions.at(-1)[3], 11);
+    assert.equal(explosions.at(-1)[5], owner);
+    for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
+});
+
+test('score pipeline awards opponent damage and deducts self-inflicted damage', async () => {
+    const { MatchRules } = await import('../src/rules/MatchRules.js');
+    const bus = new EventBus();
+    const scene = Object.create(GameScene.prototype);
+    scene.eventBus = bus;
+    scene._weaponUnsubs = [];
+    scene.texts = [];
+    scene.matchRules = new MatchRules([
+        Array.from({ length: 10 }, (_, i) => `p1-${i}`),
+        Array.from({ length: 10 }, (_, i) => `p2-${i}`),
+    ]);
+    scene.uiSystem = { updateScoreboard() {} };
+    scene._bindWeaponEvents();
+    const owner = { isP1: true };
+    const enemy = { isP1: false };
+
+    bus.emit('tank:damaged', { tank: enemy, amount: 12.5, source: owner });
+    bus.emit('tank:damaged', { tank: owner, amount: 2.5, source: owner });
+
+    assert.deepEqual(scene.matchRules.scores, [10, 0]);
+    for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
+});
+
+test('weapon draft alternates players, prevents reuse and completes balanced 10-weapon loadouts', async () => {
+    const { WeaponDraft } = await import('../src/rules/WeaponDraft.js');
+    const stock = Array.from({ length: 20 }, (_, index) => ({ id: `weapon-${index}`, name: `Weapon ${index}` }));
+    const draft = new WeaponDraft(stock);
+    assert.equal(draft.currentPlayer, 0);
+    assert.equal(draft.choose('weapon-0'), true);
+    assert.equal(draft.picks[0].length, 1);
+    assert.equal(draft.currentPlayer, 1);
+    assert.equal(draft.choose('weapon-0'), false);
+    assert.equal(draft.picks[1].length, 0);
+    for (let i = 1; i < 20; i++) assert.equal(draft.choose(`weapon-${i}`), true);
+    assert.equal(draft.complete, true);
+    const loadouts = draft.getLoadouts();
+    assert.deepEqual(loadouts.map(list => list.length), [10, 10]);
+    assert.equal(new Set(loadouts.flat()).size, 20);
+});
+
+test('weapon shop can randomize the remaining stock into complete loadouts', async () => {
+    const { WeaponDraft } = await import('../src/rules/WeaponDraft.js');
+    const stock = Array.from({ length: 20 }, (_, index) => ({ id: `weapon-${index}`, name: `Weapon ${index}` }));
+    const draft = new WeaponDraft(stock);
+    draft.choose('weapon-0');
+    assert.equal(draft.randomize(() => 0.25), true);
+    assert.deepEqual(draft.getLoadouts().map(list => list.length), [10, 10]);
+    assert.equal(new Set(draft.getLoadouts().flat()).size, 20);
+});
+
+test('weapon audio falls back to synthesized cues instead of missing per-weapon files', async () => {
+    const { AudioSystem } = await import('../src/systems/AudioSystem.js');
+    const audio = new AudioSystem(new EventBus());
+    const cues = [];
+    audio.playSFX = cue => cues.push(cue);
+    await audio.init();
+    audio.playWeaponSound({ sounds: { fire: 'missing/fire.mp3' } }, 'fire');
+    audio.playWeaponSound({ sounds: { explosion: 'missing/explosion.mp3' } }, 'explosion');
+    audio.playWeaponSound({ sounds: { bounce: 'missing/bounce.mp3' } }, 'bounce');
+    audio.playWeaponSound({ sounds: { special: 'missing/special.mp3' } }, 'special');
+    assert.deepEqual(cues, ['pew', 'thud', 'ding', 'win']);
+});

@@ -14,10 +14,8 @@
     <div id="top-bar">
         <div class="player-info">
             <div class="player-name" style="color:#ff5533;">Player 1</div>
-            <div class="health-bar-container">
-                <div id="p1-health" class="health-bar"></div>
-            </div>
-            <div id="p1-shield" class="shield-indicator" style="display:none;">&#x1F6E1; SHIELD ACTIVE</div>
+            <div id="p1-score" class="score-readout">0</div>
+            <div id="p1-moves" class="move-readout">MOVES 4/4</div>
         </div>
         <div id="game-title">
             <div class="title-main">Pocket Tanks</div>
@@ -25,18 +23,17 @@
         </div>
         <div class="player-info player-info-right" style="align-items:flex-end;">
             <div class="player-name" style="color:#44aaff;">Player 2</div>
-            <div class="health-bar-container">
-                <div id="p2-health" class="health-bar"></div>
-            </div>
-            <div id="p2-shield" class="shield-indicator" style="display:none;">&#x1F6E1; SHIELD ACTIVE</div>
+            <div id="p2-score" class="score-readout">0</div>
+            <div id="p2-moves" class="move-readout">MOVES 4/4</div>
         </div>
     </div>
 
+    <div id="round-display">VOLLEY 1 / 10</div>
     <div id="turn-indicator">Player 1's Turn</div>
 
     <div id="bottom-bar">
         <div class="control-group">
-            <div class="ctrl-label">Move</div>
+            <div class="ctrl-label">Move <span id="moves-left">4 LEFT</span></div>
             <div class="fuel-bar-wrap">
                 <div id="fuel-bar-fill"></div>
             </div>
@@ -52,12 +49,12 @@
         <div class="control-group">
             <div class="ctrl-label">Angle</div>
             <div class="value-box" id="angle-val">45</div>
-            <input type="range" id="angle" min="0" max="180" value="45" style="margin-top:5px;">
+            <input type="range" id="angle" min="0" max="359" value="45" style="margin-top:5px;">
         </div>
         <div class="control-group">
             <div class="ctrl-label">Power</div>
             <div class="value-box" id="power-val">50</div>
-            <input type="range" id="power" min="10" max="100" value="50" style="margin-top:5px;">
+            <input type="range" id="power" min="1" max="100" value="50" style="margin-top:5px;">
         </div>
         <div class="control-group" style="border-right:none; flex:1; align-items:center; justify-content:center;">
             <button id="fire-btn">&#128293; FIRE</button>
@@ -71,6 +68,6 @@
     <button id="start-btn">Start Game</button>
 </div>
 
-<script src="dist/game.bundle.js"></script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

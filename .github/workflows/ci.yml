@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  syntax-check:
-    name: Check JavaScript syntax
+  verify:
+    name: Test and build
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -20,23 +20,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check source files
-        run: find src -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Run regression tests
+        run: npm test
 
-  build:
-    name: Build game bundle
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Build
+      - name: Validate and build the game
         run: npm run build
