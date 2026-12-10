@@ -31,8 +31,11 @@ async function main() {
     );
 
     // Wire up start / restart
-    eventBus.on('game:startRequested', () => gameScene.start());
-    eventBus.on('game:restartRequested', () => gameScene.start());
+    const openWeaponShop = () => {
+        uiSystem.showWeaponShop(weaponSystem.createDraft(), (loadouts) => gameScene.start(loadouts));
+    };
+    eventBus.on('game:startRequested', openWeaponShop);
+    eventBus.on('game:restartRequested', openWeaponShop);
 
     // Show start screen
     uiSystem.showStartScreen();
@@ -40,7 +43,7 @@ async function main() {
     let lastFrameTime = performance.now();
     function loop(now = performance.now()) {
         requestAnimationFrame(loop);
-        const deltaMs = Math.min(40, Math.max(8, now - lastFrameTime));
+        const deltaMs = Math.min(40, Math.max(0, now - lastFrameTime));
         lastFrameTime = now;
 
         gameScene.update(deltaMs);

@@ -8,8 +8,10 @@ import { Tank } from '../entities/Tank.js';
 import { Projectile } from '../entities/Projectile.js';
 import { Particle, FloatingText } from '../entities/Particle.js';
 import {
-    MAX_HP, MAX_FUEL, MAX_PARTICLES, MAX_TEXTS, TANK_WIDTH, TANK_HEIGHT
+    MAX_PARTICLES, MAX_PROJECTILES, MAX_TEXTS, HAIL_PELLET_COUNT, TANK_WIDTH, TANK_HEIGHT
 } from '../utils/constants.js';
+import { MatchRules } from '../rules/MatchRules.js';
+import { consumeFixedSteps } from '../utils/FixedStepClock.js';
 
 const FIXED_STEP_MS = 1000 / 60;
 
@@ -37,12 +39,16 @@ export class GameScene {
         this._accumulator = 0;
         this._turnEndRequested = false;
         this._turnAdvanceScheduled = false;
+        this._pendingShots = 0;
+        this.matchRules = null;
         this.canvasManager.setResizeCallback((w, h) => {
+            const oldH = this.terrain.height || h;
             const ratio = this.terrain.resize(w, h);
             if (ratio) {
                 this.tanks.forEach(t => {
                     t.x = Math.max(TANK_WIDTH / 2, Math.min(w - TANK_WIDTH / 2, t.x * ratio));
                     t.vx = 0;
+                    if (t.buried) t.y = t.y * h / oldH;
                     t.settleOnTerrain();
                 });
             }
@@ -50,28 +56,28 @@ export class GameScene {
         });
     }
 
-    async start() {
+    async start(loadouts) {
         this.dispose();
         this._accumulator = 0;
+        this.matchRules = new MatchRules(loadouts);
 
-        this.uiSystem.buildWeaponSelect(this.weaponSystem.getAllVisible());
         await this.audioSystem.init();
         this.terrainSystem.init();
         this.terrain.generate(this.canvasManager.width, this.canvasManager.height);
-        this.terrainSystem.markDirty(); // NEW: invalidate old cache so new terrain is rendered
+        this.terrainSystem.markDirty();
         this.tanks = [
             new Tank(this.canvasManager.width * 0.15, '#ff2222', true, this.eventBus),
             new Tank(this.canvasManager.width * 0.85, '#2266ff', false, this.eventBus),
         ];
-        this.tanks.forEach(t => t.setTerrain(this.terrain));
-        this.tanks.forEach(t => t.settleOnTerrain());
-        this.uiSystem.updateHealthBars(this.tanks);
+        this.tanks.forEach(tank => tank.setTerrain(this.terrain));
+        this.tanks.forEach(tank => tank.settleOnTerrain());
 
         this.currentPlayer = 0;
         this.projectiles = [];
         this.particles = [];
         this.texts = [];
-        this._fireZones = [];   // Napalm fire zones that damage over time
+        this._fireZones = [];
+        this._pendingShots = 0;
         this._turnEndRequested = false;
         this._turnAdvanceScheduled = false;
         this.stateManager.transition('playing');
@@ -79,6 +85,7 @@ export class GameScene {
         this.audioSystem.startMusic();
         this._bindInput();
         this._bindWeaponEvents();
+        this.uiSystem.updateScoreboard(this.matchRules);
         this.eventBus.emit('game:started');
         this.startTurn();
     }
@@ -105,7 +112,12 @@ export class GameScene {
                 this.weaponSystem.playFire(weapon);
                 shots.forEach(shot => {
                     if (shot.delay) {
-                        const id = setTimeout(() => this._spawnProjectileFromTank(tank, shot.weaponId, shot.angle, shot.power, shot.options || {}), shot.delay);
+                        this._pendingShots += 1;
+                        const id = setTimeout(() => {
+                            this._pendingShots = Math.max(0, this._pendingShots - 1);
+                            this._spawnProjectileFromTank(tank, shot.weaponId, shot.angle, shot.power, shot.options || {});
+                            this._maybeAdvanceTurn(500);
+                        }, shot.delay);
                         this._timeouts.push(id);
                     } else {
                         this._spawnProjectileFromTank(tank, shot.weaponId, shot.angle, shot.power, shot.options || {});
@@ -128,14 +140,14 @@ export class GameScene {
                 this.renderSystem.cameraShake = Math.max(this.renderSystem.cameraShake, weapon.cameraShake);
                 this.weaponSystem.playExplosion(weapon);
                 for (let i = 0; i < 7; i++) {
-                    this._createExplosion(projectile.x, projectile.y + i * 14, 15, i === 0 ? weapon.damage : 0, false);
+                    this._createExplosion(projectile.x, projectile.y + i * 14, 15, i === 0 ? weapon.damage : 0, false, projectile.owner);
                 }
                 this._requestTurnEnd(950);
             }),
             this.eventBus.on('weapon:dirtMover', ({ projectile, weapon }) => {
                 this.renderSystem.cameraShake = Math.max(this.renderSystem.cameraShake, weapon.cameraShake);
                 this.weaponSystem.playExplosion(weapon);
-                this._carveDirectionalLine(projectile.x, projectile.y, projectile.vx, projectile.vy, weapon.expRadius, 9, weapon.damage);
+                this._carveDirectionalLine(projectile.x, projectile.y, projectile.vx, projectile.vy, weapon.expRadius, 9, weapon.damage, projectile.owner);
                 this._requestTurnEnd(1000);
             }),
             this.eventBus.on('weapon:crazyIvan', ({ projectile, target, weapon }) => {
@@ -159,21 +171,23 @@ export class GameScene {
                         const tx = target.x + (Math.random() - 0.5) * 52;
                         const ty = target.y - 16 + (Math.random() - 0.5) * 32;
                         this._drawParticleLine(projectile.x, projectile.y, tx, ty, '#d7f2ff', 10);
-                        this._createExplosion(tx, ty, 8, 4, false);
+                        this._createExplosion(tx, ty, 8, 4, false, projectile.owner);
                     }
                 }
                 this.texts.push(FloatingText.ring(projectile.x, projectile.y, 38));
                 this._requestTurnEnd(1100);
             }),
-            this.eventBus.on('weapon:hailStorm', ({ projectile, weapon }) => {
+            this.eventBus.on('weapon:hailStorm', ({ projectile, weapon, pelletCount = HAIL_PELLET_COUNT }) => {
                 this.weaponSystem.playSpecial(weapon);
-                for (let i = 0; i < 18; i++) {
-                    this._spawnFreeProjectile(projectile.x, projectile.y, '_hailbit', projectile.owner, {
-                        vx: (Math.random() - 0.5) * 9,
-                        vy: -(2 + Math.random() * 7),
+                for (let i = 0; i < pelletCount; i++) {
+                    const spread = (Math.random() - 0.5) * 18;
+                    this._spawnFreeProjectile(projectile.x + spread, projectile.y - Math.random() * 18, '_hailbit', projectile.owner, {
+                        vx: (Math.random() - 0.5) * 10,
+                        vy: -(1 + Math.random() * 6),
                         minTravel: 0,
                     });
                 }
+                this._requestTurnEnd(1000);
             }),
             this.eventBus.on('weapon:hailBounce', ({ projectile }) => {
                 projectile.y = this.terrain.getHeightAt(projectile.x) - projectile.radius - 1;
@@ -183,35 +197,34 @@ export class GameScene {
                 if (mode === 'groundhog') {
                     const dir = Math.sign(projectile.vx) || (projectile.owner?.isP1 ? 1 : -1);
                     for (let i = 0; i < 12; i++) {
-                        this._createExplosion(projectile.x + dir * i * 12, projectile.y + Math.sin(i * 0.7) * 10 + 8, 12, i === 11 ? weapon.damage : 0, false);
+                        this._createExplosion(projectile.x + dir * i * 12, projectile.y + Math.sin(i * 0.7) * 10 + 8, 12, i === 11 ? weapon.damage : 0, false, projectile.owner);
                     }
                     this._requestTurnEnd(1100);
                     return;
                 }
-                if (mode === 'worm') {
-                    const dir = Math.sign(projectile.vx) || 1;
-                    let lastX = projectile.x;
-                    let lastY = projectile.y;
-                    for (let i = 0; i < 11; i++) {
-                        lastX = projectile.x + dir * i * 11;
-                        lastY = projectile.y + Math.sin(i * 0.9) * 18 - i * 3;
-                        this._createExplosion(lastX, lastY, 11, 0, false);
-                    }
-                    this._createExplosion(lastX, lastY, weapon.expRadius, weapon.damage, false);
-                    this._requestTurnEnd(1150);
-                    return;
-                }
-                const target = this._nearestEnemyFrom(projectile.x, projectile.y, projectile.owner).tank;
-                const tx = target ? target.x : projectile.x + Math.sign(projectile.vx || 1) * 120;
-                const steps = 12;
+                const dir = Math.sign(projectile.vx) || (projectile.owner?.isP1 ? 1 : -1);
+                const target = mode === 'homingworm'
+                    ? this._nearestEnemyFrom(projectile.x, projectile.y, projectile.owner).tank
+                    : null;
+                const tx = target ? target.x : projectile.x + dir * 150;
+                const steps = Math.max(12, Math.ceil(Math.abs(tx - projectile.x) / 10));
+                let lastX = projectile.x;
                 for (let i = 0; i < steps; i++) {
-                    const pct = i / (steps - 1);
+                    const pct = i / Math.max(1, steps - 1);
                     const x = projectile.x + (tx - projectile.x) * pct;
-                    const y = this.terrain.getHeightAt(x) + 8 - Math.sin(pct * Math.PI) * 36;
-                    this._createExplosion(x, y, 11, 0, false);
+                    lastX = x;
+                    const surface = this.terrain.getHeightAt(x);
+                    // The worm travels below the surface, carving a real tunnel.
+                    const y = surface + (mode === 'homingworm' ? 9 + Math.sin(pct * Math.PI) * 4 : 12);
+                    this._createExplosion(x, y, 10, 0, false, projectile.owner);
                 }
-                this._createExplosion(tx, target ? target.y - TANK_HEIGHT : this.terrain.getHeightAt(tx) - 10, weapon.expRadius, weapon.damage, false);
-                this._requestTurnEnd(1250);
+                if (target) {
+                    // Homing Worm rises when it reaches the column beneath the target.
+                    this._createExplosion(target.x, target.y - TANK_HEIGHT / 2, weapon.expRadius, weapon.damage, false, projectile.owner);
+                } else {
+                    this._createExplosion(lastX, this.terrain.getHeightAt(lastX) - 10, weapon.expRadius, weapon.damage, false, projectile.owner);
+                }
+                this._requestTurnEnd(mode === 'worm' ? 1100 : 1250);
             }),
             this.eventBus.on('weapon:sniper', ({ projectile, hitTank, weapon }) => {
                 this.weaponSystem.playExplosion(weapon);
@@ -219,7 +232,7 @@ export class GameScene {
                     const dir = Math.sign(projectile.vx) || 1;
                     hitTank.vx += dir * 3.4;
                     hitTank.vy -= 2.2;
-                    hitTank.takeDamage(weapon.damage);
+                    hitTank.takeDamage(weapon.damage, projectile.owner);
                     this._spawnParticle(hitTank.x, hitTank.y - TANK_HEIGHT, '#00ffff', 6, dir * 3, -2);
                 } else {
                     for (let i = 0; i < 5; i++) this._spawnParticle(projectile.x, projectile.y, '#bfefff', 2);
@@ -229,7 +242,7 @@ export class GameScene {
             this.eventBus.on('weapon:magicWall', ({ projectile, weapon }) => {
                 this.weaponSystem.playExplosion(weapon);
                 for (let i = 0; i < 9; i++) {
-                    this._createDirtMound(projectile.x, projectile.y - i * 13, 20, 0);
+                    this._createDirtMound(projectile.x, projectile.y - i * 13, 20, 0, false, projectile.owner);
                 }
                 this._requestTurnEnd(900);
             }),
@@ -237,15 +250,16 @@ export class GameScene {
                 this.weaponSystem.playExplosion(weapon);
                 for (let i = 0; i < 6; i++) {
                     const offset = (i + 1) * 16;
-                    this._createDirtMound(projectile.x - offset, projectile.y - offset * 0.7, weapon.expRadius, 0);
-                    this._createDirtMound(projectile.x + offset, projectile.y - offset * 0.7, weapon.expRadius, 0);
+                    this._createDirtMound(projectile.x - offset, projectile.y - offset * 0.7, weapon.expRadius, 0, false, projectile.owner);
+                    this._createDirtMound(projectile.x + offset, projectile.y - offset * 0.7, weapon.expRadius, 0, false, projectile.owner);
                 }
                 this._requestTurnEnd(1100);
             }),
             this.eventBus.on('weapon:zapper', ({ projectile, target, weapon }) => {
                 this.weaponSystem.playExplosion(weapon);
-                target.takeDamage(16);
+                target.takeDamage(weapon.damage, projectile.owner);
                 this._drawParticleLine(projectile.x, projectile.y, target.x, target.y - TANK_HEIGHT, '#fff45c', 10);
+                this._requestTurnEnd(650);
             }),
             this.eventBus.on('weapon:chainReaction', ({ projectile, weapon }) => {
                 this.weaponSystem.playExplosion(weapon);
@@ -254,7 +268,7 @@ export class GameScene {
                     const id = setTimeout(() => {
                         const angle = Math.random() * Math.PI * 2;
                         const dist = 12 + Math.random() * 78;
-                        this._createExplosion(projectile.x + Math.cos(angle) * dist, projectile.y + Math.sin(angle) * dist, weapon.expRadius, i < 4 ? weapon.damage : 0, false);
+                        this._createExplosion(projectile.x + Math.cos(angle) * dist, projectile.y + Math.sin(angle) * dist, weapon.expRadius, i < 4 ? weapon.damage : 0, false, projectile.owner);
                     }, i * 90);
                     this._timeouts.push(id);
                 }
@@ -264,7 +278,7 @@ export class GameScene {
                 this.weaponSystem.playExplosion(weapon);
                 for (let i = -5; i <= 5; i++) {
                     const id = setTimeout(() => {
-                        this._createExplosion(projectile.x + i * 14, projectile.y - Math.abs(i) * 2, weapon.expRadius, Math.abs(i) < 3 ? weapon.damage : 0, false);
+                        this._createExplosion(projectile.x + i * 14, projectile.y - Math.abs(i) * 2, weapon.expRadius, Math.abs(i) < 3 ? weapon.damage : 0, false, projectile.owner);
                     }, (i + 5) * 45);
                     this._timeouts.push(id);
                 }
@@ -273,8 +287,7 @@ export class GameScene {
             this.eventBus.on('weapon:shield', ({ tank, weapon }) => {
                 this.audioSystem.playWeaponSound(weapon, 'fire');
                 this.texts.push(new FloatingText(tank.x, tank.y - 40, 'SHIELD UP!', '#00ccff'));
-                this.uiSystem.updateHealthBars(this.tanks);
-                this.stateManager.transition('animating');
+                this.stateManager.is('playing') && this.stateManager.transition('animating');
                 this._requestTurnEnd(700);
             }),
             this.eventBus.on('weapon:scatterShot', ({ projectile, weapon }) => {
@@ -287,10 +300,17 @@ export class GameScene {
                     });
                 }
             }),
-            this.eventBus.on('weapon:pineapple', ({ projectile, weapon }) => {
+            this.eventBus.on('weapon:pineapple', ({ projectile, weapon, target, proximity }) => {
                 this.weaponSystem.playSpecial(weapon);
-                this._createExplosion(projectile.x, projectile.y, 12, 4, false);
-                this._spawnRadialFragments(projectile, '_pinebit', 12, 4.8, 0.7);
+                const nearTarget = target || this._nearestEnemyFrom(projectile.x, projectile.y, projectile.owner).tank;
+                const isNear = proximity || (nearTarget && Math.hypot(nearTarget.x - projectile.x, nearTarget.y - projectile.y) <= 82);
+                if (isNear) {
+                    this._createExplosion(projectile.x, projectile.y, 12, 4, false, projectile.owner);
+                    this._spawnRadialFragments(projectile, '_pinebit', 24, 5.2, 0.7);
+                } else {
+                    this._createExplosion(projectile.x, projectile.y, weapon.expRadius, weapon.damage, false, projectile.owner);
+                }
+                this._requestTurnEnd(850);
             }),
             this.eventBus.on('weapon:cruiserStart', ({ projectile, weapon }) => {
                 projectile.y = this.terrain.getHeightAt(projectile.x) - projectile.radius - 1;
@@ -299,48 +319,50 @@ export class GameScene {
             this.eventBus.on('weapon:cruiserDone', ({ projectile, weapon, explode, target }) => {
                 if (explode) {
                     this.weaponSystem.playExplosion(weapon);
-                    this._createExplosion(target ? target.x : projectile.x, target ? target.y - TANK_HEIGHT / 2 : projectile.y, weapon.expRadius, weapon.damage, false);
+                    this._createExplosion(target ? target.x : projectile.x, target ? target.y - TANK_HEIGHT / 2 : projectile.y, weapon.expRadius, weapon.damage, false, projectile.owner);
                 }
                 this._requestTurnEnd(explode ? 900 : 450);
             }),
-            this.eventBus.on('weapon:napalm', ({ x, y, weapon }) => {
+            this.eventBus.on('weapon:napalm', ({ x, y, weapon, owner }) => {
                 this.renderSystem.cameraShake = Math.max(this.renderSystem.cameraShake, weapon.cameraShake);
                 this.weaponSystem.playExplosion(weapon);
-                this._createExplosion(x, y, weapon.expRadius, weapon.damage, false);
+                this._createExplosion(x, y, weapon.expRadius, weapon.damage, false, owner);
                 for (let i = 0; i < 22; i++) {
                     const fx = Math.max(0, Math.min(this.terrain.width - 1, Math.round(x + (Math.random() - 0.5) * 140)));
                     const fy = this.terrain.getHeightAt(fx) - 3 - Math.random() * 16;
                     this._spawnFireParticle(fx, fy);
-                    this._fireZones.push({ x: fx, y: fy, radius: 11 + Math.random() * 8, damage: 1.3, duration: 2.4, age: 0, tick: 0.28, nextTick: 0 });
+                    this._fireZones.push({ x: fx, y: fy, radius: 11 + Math.random() * 8, damage: 1.3, duration: 2.4, age: 0, tick: 0.28, nextTick: 0, owner });
                 }
                 this._requestTurnEnd(1750);
             }),
-            this.eventBus.on('tank:damaged', ({ tank, amount }) => {
-                this.texts.push(new FloatingText(tank.x, tank.y - 30, `-${Math.round(amount)}`, amount > 10 ? '#ff0000' : '#ffff00'));
-                this.uiSystem.updateHealthBars(this.tanks);
+            this.eventBus.on('tank:damaged', ({ tank, amount, source }) => {
+                if (this.matchRules && source) {
+                    const sourceIndex = source.isP1 ? 0 : 1;
+                    const targetIndex = tank.isP1 ? 0 : 1;
+                    this.matchRules.recordImpact(sourceIndex, targetIndex, amount);
+                    this.uiSystem.updateScoreboard(this.matchRules);
+                }
+                this.texts.push(new FloatingText(tank.x, tank.y - 30, `${source === tank ? '-' : '+'}${Math.round(amount)}`, source === tank ? '#ff8844' : '#ffff00'));
+                if (this.texts.length > MAX_TEXTS) this.texts.splice(0, this.texts.length - MAX_TEXTS);
             }),
             this.eventBus.on('tank:shieldHit', ({ tank, absorbed }) => {
                 this.texts.push(new FloatingText(tank.x, tank.y - 45, `SHIELD -${Math.round(absorbed)}`, '#00ccff'));
-                this.uiSystem.updateHealthBars(this.tanks);
-            }),
-            this.eventBus.on('tank:destroyed', ({ tank }) => {
-                for (let i = 0; i < 30; i++) this._spawnParticle(tank.x, tank.y, tank.color, 5);
-                this.audioSystem.playSFX('thud');
-                this.renderSystem.cameraShake = 30;
-                const id = setTimeout(() => {
-                    this.audioSystem.stopMusic();
-                    this.audioSystem.playSFX('win');
-                    this._endGame();
-                }, 1200);
-                this._timeouts.push(id);
+                if (this.texts.length > MAX_TEXTS) this.texts.splice(0, this.texts.length - MAX_TEXTS);
             }),
         ];
     }
 
     startTurn() {
+        const tank = this.tanks[this.currentPlayer];
         this.audioSystem.playSFX('turn');
-        this.tanks[this.currentPlayer].resetFuel();
-        this.uiSystem.updateHealthBars(this.tanks);
+        const available = this.matchRules.availableWeapons(this.currentPlayer)
+            .map(id => this.weaponSystem.getWeapon(id));
+        this.uiSystem.buildWeaponSelect(available);
+        if (!available.some(weapon => weapon.id === tank.weapon)) {
+            tank.weapon = available[0]?.id || 'singleshot';
+        }
+        this.inputSystem.setEnabled(true);
+        this.uiSystem.updateScoreboard(this.matchRules);
         this._syncUI();
         this.eventBus.emit('turn:started', { playerIndex: this.currentPlayer });
     }
@@ -352,8 +374,8 @@ export class GameScene {
 
     _maybeAdvanceTurn(delay = 1000) {
         if (!this.stateManager.is('animating') || !this._turnEndRequested || this._turnAdvanceScheduled) return;
-        if (this.projectiles.some(p => p.active)) return;
-        if (this._fireZones.length > 0) return;
+        if (this.projectiles.some(projectile => projectile.active)) return;
+        if (this._pendingShots > 0 || this._fireZones.length > 0) return;
         this._nextTurnDelayed(delay);
     }
 
@@ -363,8 +385,13 @@ export class GameScene {
         const id = setTimeout(() => {
             this._turnAdvanceScheduled = false;
             this._turnEndRequested = false;
-            if (this.tanks[0].hp <= 0 || this.tanks[1].hp <= 0) return;
-            this.currentPlayer = (this.currentPlayer + 1) % 2;
+            if (!this.matchRules.recordShot()) return;
+            this.uiSystem.updateScoreboard(this.matchRules);
+            if (this.matchRules.complete) {
+                this._endGame();
+                return;
+            }
+            this.currentPlayer = this.matchRules.currentPlayer;
             this.stateManager.transition('playing');
             this.startTurn();
         }, delay);
@@ -372,53 +399,63 @@ export class GameScene {
     }
 
     _onFire() {
-        if (!this.stateManager.is('playing')) return;
+        if (!this.stateManager.is('playing') || !this.matchRules) return;
         const tank = this.tanks[this.currentPlayer];
+        const weaponId = tank.weapon;
+        if (!this.matchRules.hasWeapon(this.currentPlayer, weaponId)) return;
         const result = this.weaponSystem.fire(tank, {
-            spawnParticle: (x, y, c, s) => this._spawnParticle(x, y, c, s),
+            spawnParticle: (x, y, color, size) => this._spawnParticle(x, y, color, size),
         });
+        if (!this.matchRules.consumeWeapon(this.currentPlayer, weaponId)) return;
+        this.inputSystem.setEnabled(false);
         if (result.custom) {
-            this.stateManager.transition('animating');
-            // Custom weapons (shield, airstrike) handle their own sounds via event handlers
+            if (this.stateManager.is('playing')) this.stateManager.transition('animating');
             return;
         }
-        this.stateManager.transition('animating');
+        if (this.stateManager.is('playing')) this.stateManager.transition('animating');
         this.weaponSystem.playFire(result.weapon);
         if (result.projectile) this.projectiles.push(result.projectile);
     }
 
     _onMove(dir) {
-        if (!this.stateManager.is('playing')) return;
+        if (!this.stateManager.is('playing') || !this.matchRules) return;
         const moved = this.tanks[this.currentPlayer].move(dir);
-        if (moved) this._updateMoveButtons();
+        if (moved) {
+            this.matchRules.consumeMove(this.currentPlayer);
+            this.uiSystem.updateScoreboard(this.matchRules);
+            this._updateMoveButtons();
+        }
     }
 
     _adjustAngle(delta) {
         if (!this.stateManager.is('playing')) return;
-        const t = this.tanks[this.currentPlayer];
-        t.angle = Math.max(0, Math.min(180, t.angle + delta));
+        const tank = this.tanks[this.currentPlayer];
+        tank.angle = (tank.angle + delta + 360) % 360;
         this._syncUI();
     }
 
     _adjustPower(delta) {
         if (!this.stateManager.is('playing')) return;
-        const t = this.tanks[this.currentPlayer];
-        t.power = Math.max(10, Math.min(100, t.power + delta));
+        const tank = this.tanks[this.currentPlayer];
+        tank.power = Math.max(1, Math.min(100, tank.power + delta));
         this._syncUI();
     }
 
     _setWeapon(id) {
+        if (!this.stateManager.is('playing') || !this.matchRules?.hasWeapon(this.currentPlayer, id)) return;
         this.tanks[this.currentPlayer].weapon = id;
         this._syncUI();
     }
 
     _setAngle(value) {
-        this.tanks[this.currentPlayer].angle = value;
+        if (!this.stateManager.is('playing') || !Number.isFinite(value)) return;
+        this.tanks[this.currentPlayer].angle = Math.max(0, Math.min(359, Math.round(value)));
         this._syncUI();
     }
 
     _setPower(value) {
-        this.tanks[this.currentPlayer].power = value;
+        if (!this.stateManager.is('playing') || !Number.isFinite(value)) return;
+        this.tanks[this.currentPlayer].power = Math.max(1, Math.min(100, Math.round(value)));
         this._syncUI();
     }
 
@@ -447,6 +484,7 @@ export class GameScene {
     }
 
     _spawnProjectileFromTank(tank, weaponId, angle = tank.angle, power = tank.power, options = {}) {
+        if (this.projectiles.length >= MAX_PROJECTILES) return null;
         const tip = this._barrelTip(tank);
         const weapon = this.weaponSystem.getWeapon(weaponId);
         this._spawnParticle(tip.x, tip.y, weapon.color || '#ffffaa', 8);
@@ -454,16 +492,19 @@ export class GameScene {
     }
 
     _spawnFreeProjectile(x, y, weaponId, owner, options = {}) {
+        if (this.projectiles.length >= MAX_PROJECTILES) return null;
         const weapon = this.weaponSystem.getWeapon(weaponId);
-        this.projectiles.push(new Projectile(x, y, 0, 1, weaponId, weapon, owner, options));
+        const projectile = new Projectile(x, y, 0, 1, weaponId, weapon, owner, options);
+        this.projectiles.push(projectile);
+        return projectile;
     }
 
-    _carveDirectionalLine(x, y, vx, vy, radius, steps, damage) {
+    _carveDirectionalLine(x, y, vx, vy, radius, steps, damage, attacker = null) {
         const mag = Math.hypot(vx, vy) || 1;
         const nx = vx / mag;
         const ny = vy / mag;
         for (let i = 0; i < steps; i++) {
-            this._createExplosion(x + nx * i * radius * 0.9, y + ny * i * radius * 0.9, radius, i === 0 ? damage : 0, false);
+            this._createExplosion(x + nx * i * radius * 0.9, y + ny * i * radius * 0.9, radius, i === 0 ? damage : 0, false, attacker);
         }
     }
 
@@ -499,10 +540,27 @@ export class GameScene {
         }
     }
 
-    _createDirtMound(x, y, radius, damage, playSound = true) {
+    // A tracer marks each test trajectory with its angle offset so the player can
+    // compare the five landing points and adjust aim on the next turn.
+    _showTracerReadout(x, y, angleOffset) {
+        const label = angleOffset === 0 ? 'BASE' : `${angleOffset > 0 ? '+' : ''}${angleOffset}°`;
+        const text = new FloatingText(x, y - 14, label, '#93e7ff');
+        text.rate = 0.004;
+        text.rise = 12;
+        text.outline = true;
+        this.texts.push(text);
+        if (this.texts.length > MAX_TEXTS) this.texts.splice(0, this.texts.length - MAX_TEXTS);
+    }
+
+    _createDirtMound(x, y, radius, damage, playSound = true, attacker = null) {
         if (playSound) this.audioSystem.playSFX('thud');
         this.terrain.build(x, y, radius);
         this.terrainSystem.markDirty();
+        // Any tank the new pile rises over gets buried where it stands (not pushed away/up).
+        this.tanks.forEach(t => {
+            if (t.hp <= 0 || Math.abs(t.x - x) > radius + TANK_WIDTH / 2) return;
+            t.buryIfCovered();
+        });
         // Dirt-colored particles
         for (let i = 0; i < 16; i++) {
             this._spawnParticle(x, y, Math.random() > 0.5 ? '#8b5a2b' : '#5c3a1b', Math.random() * 4 + 2);
@@ -515,12 +573,12 @@ export class GameScene {
             if (t.hp <= 0) return;
             const dist = Math.hypot(t.x - x, (t.y - TANK_HEIGHT / 2) - y);
             if (dist < radius + TANK_WIDTH / 2) {
-                t.takeDamage(Math.max(1, damage * (1 - dist / (radius + TANK_WIDTH / 2))));
+                t.takeDamage(Math.max(1, damage * (1 - dist / (radius + TANK_WIDTH / 2))), attacker);
             }
         });
     }
 
-    _createExplosion(x, y, radius, maxDamage, playSound = true) {
+    _createExplosion(x, y, radius, maxDamage, playSound = true, attacker = null) {
         if (playSound) this.audioSystem.playSFX('thud');
         this.terrain.destroy(x, y, radius);
         this.terrainSystem.markDirty();
@@ -534,41 +592,48 @@ export class GameScene {
             if (t.hp <= 0) return;
             const dist = Math.hypot(t.x - x, (t.y - TANK_HEIGHT / 2) - y);
             if (dist < radius + TANK_WIDTH / 2) {
-                t.takeDamage(Math.max(1, maxDamage * (1 - dist / (radius + TANK_WIDTH / 2))));
+                t.takeDamage(Math.max(1, maxDamage * (1 - dist / (radius + TANK_WIDTH / 2))), attacker);
             }
         });
     }
 
     _spawnParticle(x, y, color, size, vx = null, vy = null) {
-        if (this.particles.length >= MAX_PARTICLES) this.particles.splice(0, this.particles.length - MAX_PARTICLES + 1);
+        while (this.particles.length >= MAX_PARTICLES) this.particles.shift();
         this.particles.push(new Particle(x, y, color, size, vx, vy));
     }
 
     _spawnFireParticle(x, y) {
-        this.particles.push(new Particle(
+        this._spawnParticle(
             x, y,
             Math.random() > 0.5 ? '#ff4400' : '#ffaa00',
             Math.random() * 5 + 2,
             (Math.random() - 0.5) * 4,
             -(Math.random() * 3 + 1)
-        ));
+        );
     }
 
     _endGame() {
-        this.stateManager.transition('gameover');
-        const winner = this.tanks[0].hp > 0 ? { text: 'PLAYER 1', color: '#ff5555' } : { text: 'PLAYER 2', color: '#55aaff' };
+        if (!this.matchRules || !this.matchRules.complete) return;
+        if (this.stateManager.is('animating')) this.stateManager.transition('gameover');
+        const winnerIndex = this.matchRules.getWinner();
+        const winner = {
+            index: winnerIndex,
+            text: winnerIndex === -1 ? 'DRAW' : winnerIndex === 0 ? 'PLAYER 1' : 'PLAYER 2',
+            color: winnerIndex === 0 ? '#ff5555' : winnerIndex === 1 ? '#55aaff' : '#dddddd',
+            scores: [...this.matchRules.scores],
+        };
+        this.audioSystem.stopMusic();
         this.eventBus.emit('game:over', { winner });
     }
+
 
     // Physics runs at a fixed 60 Hz regardless of display refresh rate (previously every
     // update advanced one frame's worth of motion, so 144 Hz screens played 2.4x faster).
     update(deltaMs) {
-        if (this.stateManager.is('menu')) return;
-        this._accumulator = Math.min((this._accumulator || 0) + deltaMs, FIXED_STEP_MS * 5);
-        while (this._accumulator >= FIXED_STEP_MS - 0.5) {
-            this._step(FIXED_STEP_MS);
-            this._accumulator -= FIXED_STEP_MS;
-        }
+        if (!this.stateManager.isAny('playing', 'animating')) return;
+        const result = consumeFixedSteps(this._accumulator || 0, deltaMs, FIXED_STEP_MS, 5);
+        this._accumulator = result.remainderMs;
+        for (let i = 0; i < result.steps; i++) this._step(FIXED_STEP_MS);
     }
 
     _step(deltaMs) {
@@ -614,7 +679,7 @@ export class GameScene {
                     if (t.hp <= 0) return;
                     const dist = Math.hypot(t.x - fz.x, t.y - fz.y);
                     if (dist < fz.radius + TANK_WIDTH / 2) {
-                        t.takeDamage(fz.damage);
+                        t.takeDamage(fz.damage, fz.owner);
                     }
                 });
             }
@@ -636,10 +701,11 @@ export class GameScene {
             const expX = result.hitTank ? result.hitTank.x : result.x;
             const expY = result.hitTank ? result.hitTank.y - TANK_HEIGHT / 2 : result.y;
             if (result.terrainEffect === 'build') {
-                this._createDirtMound(expX, expY, result.expRadius, result.damage, false);
+                this._createDirtMound(expX, expY, result.expRadius, result.damage, false, result.owner);
             } else {
-                this._createExplosion(expX, expY, result.expRadius, result.damage, false);
+                this._createExplosion(expX, expY, result.expRadius, result.damage, false, result.owner);
             }
+            if (result.weaponId === 'tracer') this._showTracerReadout(expX, expY, result.tracerOffset ?? 0);
             this._requestTurnEnd(900);
         } else if (result.type === 'outOfBounds') {
             this._requestTurnEnd(450);
@@ -662,6 +728,6 @@ export class GameScene {
         this._timeouts = [];
         for (const u of this._inputUnsubs) u();
         for (const u of this._weaponUnsubs) u();
-        this.inputSystem.dispose();
+        this.inputSystem.setEnabled(false);
     }
 }

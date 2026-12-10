@@ -3,14 +3,16 @@
 // ==========================================
 
 export const GRAVITY = 0.2;
-export const MAX_HP = 50;
+export const MAX_HP = 1; // Tanks are scored, not destroyed, in classic Pocket Tanks matches.
 export const MAX_SHIELD = 30;
-export const MAX_FUEL = 100;
+export const MAX_FUEL = 40; // Four movement actions per player for the entire match.
 export const FUEL_PER_STEP = 10;
 export const MOVE_STEP = 15;
 export const TANK_WIDTH = 40;
 export const TANK_HEIGHT = 15;
 export const MAX_PARTICLES = 300;
+export const MAX_PROJECTILES = 240;
+export const HAIL_PELLET_COUNT = 160;
 export const MAX_TEXTS = 24;
 export const TERRAIN_SMOOTHING_PASSES = 3;
 export const TERRAIN_SLOPE_PASSES = 3;

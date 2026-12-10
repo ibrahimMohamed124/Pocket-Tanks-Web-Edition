@@ -165,29 +165,52 @@ export class TerrainSystem {
         tctx.closePath();
         tctx.fill();
 
+        // Where loose dirt has been piled on top (dirtball & co.) the grass line sits below the
+        // surface. Grass is only drawn on exposed columns; piles are drawn as plain brown dirt.
+        const hm = terrain.heightMap;
+        const gl = terrain.grassLine && terrain.grassLine.length === hm.length ? terrain.grassLine : hm;
+        const PILE_MIN = 2.5;
+        const isPile = (x) => gl[x] - hm[x] > PILE_MIN;
+
         const grassPat = tctx.createPattern(this._grassCanvas, 'repeat');
+        const runs = (pred) => {
+            const out = [];
+            let a = -1;
+            for (let x = 0; x < width; x++) {
+                if (pred(x)) { if (a < 0) a = x; }
+                else if (a >= 0) { out.push([a, x - 1]); a = -1; }
+            }
+            if (a >= 0) out.push([a, width - 1]);
+            return out;
+        };
+        const grassRuns = runs(x => !isPile(x));
+        const pathRun = (a, b, dy) => {
+            tctx.beginPath();
+            tctx.moveTo(a, hm[a] + dy);
+            for (let x = a + 1; x <= b; x++) tctx.lineTo(x, hm[x] + dy);
+        };
+
         tctx.save();
-        tctx.beginPath();
-        tctx.moveTo(0, terrain.heightMap[0] + GRASS_DEPTH * 0.5);
-        for (let x = 1; x < width; x++) tctx.lineTo(x, terrain.heightMap[x] + GRASS_DEPTH * 0.5);
-        tctx.lineWidth = GRASS_DEPTH;
-        tctx.lineCap = 'round'; tctx.lineJoin = 'round';
-        tctx.strokeStyle = grassPat;
-        tctx.stroke();
+        tctx.lineCap = 'butt'; tctx.lineJoin = 'round';
+        for (const [a, b] of grassRuns) {
+            pathRun(a, b, GRASS_DEPTH * 0.5);
+            tctx.lineWidth = GRASS_DEPTH;
+            tctx.strokeStyle = grassPat;
+            tctx.stroke();
+        }
         tctx.restore();
 
-        tctx.beginPath();
-        tctx.moveTo(0, terrain.heightMap[0]);
-        for (let x = 1; x < width; x++) tctx.lineTo(x, terrain.heightMap[x]);
-        tctx.lineWidth = 3; tctx.strokeStyle = '#90ef50'; tctx.stroke();
-        tctx.beginPath();
-        tctx.moveTo(0, terrain.heightMap[0] + 3);
-        for (let x = 1; x < width; x++) tctx.lineTo(x, terrain.heightMap[x] + 3);
-        tctx.lineWidth = 1.5; tctx.strokeStyle = 'rgba(30,120,10,0.6)'; tctx.stroke();
+        for (const [a, b] of grassRuns) {
+            pathRun(a, b, 0);
+            tctx.lineWidth = 3; tctx.strokeStyle = '#90ef50'; tctx.stroke();
+            pathRun(a, b, 3);
+            tctx.lineWidth = 1.5; tctx.strokeStyle = 'rgba(30,120,10,0.6)'; tctx.stroke();
+        }
 
         tctx.save();
         for (let x = 8; x < width - 8; x += 7 + Math.floor((Math.sin(x * 0.3) + 1) * 4)) {
-            const ty = terrain.heightMap[x];
+            if (isPile(x)) continue;
+            const ty = hm[x];
             const tuftH = 4 + Math.sin(x * 0.7) * 2;
             tctx.strokeStyle = Math.sin(x) > 0 ? '#7de035' : '#5ab525';
             tctx.lineWidth = 1.2;
@@ -195,6 +218,32 @@ export class TerrainSystem {
             tctx.beginPath(); tctx.moveTo(x, ty); tctx.lineTo(x + 2, ty - tuftH - 1); tctx.stroke();
         }
         tctx.restore();
+
+        // Dirt piles: opaque dirt texture (hides the buried grass and any grass end-caps),
+        // tinted lighter/redder so fresh dirt reads as loose earth, with a crumbly top edge.
+        const pilePat = tctx.createPattern(this._dirtCanvas, 'repeat');   // canvas is >= viewport tall, so no visible vertical tiling
+        for (const [a, b] of runs(isPile)) {
+            const a0 = Math.max(0, a - 1), b0 = Math.min(width - 1, b + 1);
+            tctx.beginPath();
+            tctx.moveTo(a0, hm[a0]);
+            for (let x = a0 + 1; x <= b0; x++) tctx.lineTo(x, hm[x]);
+            for (let x = b0; x >= a0; x--) tctx.lineTo(x, Math.max(gl[x], hm[x]) + GRASS_DEPTH);
+            tctx.closePath();
+            tctx.fillStyle = pilePat;
+            tctx.fill();
+            tctx.fillStyle = 'rgba(150,95,48,0.42)';
+            tctx.fill();
+
+            tctx.lineJoin = 'round';
+            tctx.beginPath();
+            tctx.moveTo(a0, hm[a0]);
+            for (let x = a0 + 1; x <= b0; x++) tctx.lineTo(x, hm[x] + (x % 5 === 0 ? 1 : 0));
+            tctx.lineWidth = 3; tctx.strokeStyle = '#a8713b'; tctx.stroke();
+            tctx.beginPath();
+            tctx.moveTo(a0, hm[a0] + 3);
+            for (let x = a0 + 1; x <= b0; x++) tctx.lineTo(x, hm[x] + 3);
+            tctx.lineWidth = 1.5; tctx.strokeStyle = 'rgba(40,22,10,0.55)'; tctx.stroke();
+        }
         tctx.restore();
     }
 }

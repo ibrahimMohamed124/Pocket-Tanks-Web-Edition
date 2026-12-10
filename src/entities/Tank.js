@@ -18,13 +18,14 @@ export class Tank {
         this.hp = MAX_HP;
         this.angle = isP1 ? 45 : 135;
         this.power = 50;
-        this.weapon = 'dirtball';
+        this.weapon = 'singleshot';
         this.fuel = MAX_FUEL;
         this.shield = 0;
         this.vx = 0;
         this.vy = 0;
         this.tilt = 0;
         this.grounded = true;
+        this.buried = false;   // covered by a dirt pile: frozen in place until the dirt is dug away
         this._eventBus = eventBus;
         this._terrain = null; // set by scene
     }
@@ -33,8 +34,28 @@ export class Tank {
         this._terrain = terrain;
     }
 
+    // Final (post-melt) surface height at the tank's centre column.
+    _coverY() {
+        const t = this._terrain;
+        const x = Math.max(0, Math.min(t.width - 1, Math.round(this.x)));
+        return t.target?.length ? t.target[x] : t.getHeightAt(this.x);
+    }
+
+    // Called when new dirt is piled on the tank. If the pile ends up above the hull the tank
+    // stays exactly where it is and gets buried, instead of being lifted onto the new surface.
+    buryIfCovered() {
+        if (this.hp <= 0 || !this._terrain || this.buried) return this.buried;
+        if (this._coverY() < this.y - TANK_HEIGHT * 0.5) {
+            this.buried = true;
+            this.vx = 0;
+            this.vy = 0;
+            this.grounded = true;
+        }
+        return this.buried;
+    }
+
     settleOnTerrain() {
-        if (!this._terrain) return;
+        if (!this._terrain || this.buried) return;
         const lx = this.x - TANK_WIDTH / 2 + 4;
         const rx = this.x + TANK_WIDTH / 2 - 4;
         const ly = this._terrain.getHeightAt(lx);
@@ -79,6 +100,18 @@ export class Tank {
 
     update() {
         if (this.hp <= 0 || !this._terrain) return;
+
+        if (this.buried) {
+            // Stay put under the dirt; get released once the dirt above has been dug away.
+            if (this._coverY() >= this.y - 2) {
+                this.buried = false;
+            } else {
+                this.vx = 0;
+                this.vy = 0;
+                this.grounded = true;
+                return;
+            }
+        }
 
         const supportFrac = this._supportedFraction();
         const slope = this._computeTilt();
@@ -129,7 +162,7 @@ export class Tank {
     }
 
     move(dir) {
-        if (this.fuel <= 0) return false;
+        if (this.buried || this.fuel <= 0) return false;
         const step = dir * MOVE_STEP;
         const newX = this.x + step;
         if (!this._terrain) return false;
@@ -149,21 +182,22 @@ export class Tank {
         return true;
     }
 
-    takeDamage(amount) {
-        if (this.hp <= 0) return;
+    // Classic Pocket Tanks tanks are not eliminated by HP. Damage becomes score:
+    // damaging the opponent awards points; self-damage deducts points.
+    takeDamage(amount, source = null) {
+        if (!Number.isFinite(amount) || amount <= 0) return 0;
+        let remaining = amount;
         let absorbed = 0;
         if (this.shield > 0) {
-            absorbed = Math.min(this.shield, amount);
+            absorbed = Math.min(this.shield, remaining);
             this.shield -= absorbed;
-            amount -= absorbed;
-            this._eventBus.emit('tank:shieldHit', { tank: this, absorbed });
+            remaining -= absorbed;
+            this._eventBus.emit('tank:shieldHit', { tank: this, absorbed, source });
         }
-        if (amount <= 0) return;
-        this.hp = Math.max(0, this.hp - amount);
-        this._eventBus.emit('tank:damaged', { tank: this, amount });
-        if (this.hp <= 0) {
-            this._eventBus.emit('tank:destroyed', { tank: this });
+        if (remaining > 0) {
+            this._eventBus.emit('tank:damaged', { tank: this, amount: remaining, source });
         }
+        return remaining;
     }
 
     resetFuel() {
@@ -172,6 +206,20 @@ export class Tank {
 
     draw(ctx, isCurrentPlayer, gameStatePlaying) {
         if (this.hp <= 0) return;
+
+        ctx.save();
+        if (this.buried && this._terrain) {
+            // Only the part of the tank above the ground line is visible; the rest is under the dirt.
+            const hm = this._terrain.heightMap;
+            const w = Math.min(this._terrain.width, hm.length);
+            ctx.beginPath();
+            ctx.moveTo(0, -2000);
+            ctx.lineTo(w, -2000);
+            ctx.lineTo(w, hm[w - 1]);
+            for (let x = w - 1; x >= 0; x--) ctx.lineTo(x, hm[x]);
+            ctx.closePath();
+            ctx.clip();
+        }
 
         ctx.save();
         ctx.translate(this.x, this.y);
@@ -237,6 +285,7 @@ export class Tank {
         ctx.fill();
         ctx.restore();
         ctx.restore();
+        ctx.restore();   // end of the (possible) buried clip
 
         ctx.save();
         ctx.translate(this.x, this.y - TANK_HEIGHT - 18);
