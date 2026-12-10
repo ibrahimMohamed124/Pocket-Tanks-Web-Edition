@@ -54,23 +54,53 @@ export class Tank {
         return this.buried;
     }
 
-    settleOnTerrain() {
-        if (!this._terrain || this.buried) return;
-        const lx = this.x - TANK_WIDTH / 2 + 4;
-        const rx = this.x + TANK_WIDTH / 2 - 4;
-        const ly = this._terrain.getHeightAt(lx);
-        const ry = this._terrain.getHeightAt(rx);
-        const tilt = Math.atan2(ry - ly, rx - lx);
+    // Find the highest non-penetrating support line under the tank's full track width.
+    // A simple average of the two track endpoints is unstable in a U-shaped trench:
+    // the endpoints sit on the upper walls while the centre sits on the floor, so the
+    // tank gets teleported upward, falls, lands, and repeats forever. A fitted line whose
+    // bottom stays above every terrain sample gives a stable bridge across narrow trenches
+    // and a stable tangent on ordinary slopes/hills.
+    _getSupportPose() {
+        if (!this._terrain || !this._terrain.width) return { y: this.y, tilt: this.tilt };
 
-        if (Math.abs(tilt) > (TANK_WALL_DETACH_DEG * Math.PI / 180)) {
-            this.y = this._terrain.getHeightAt(this.x);
-            this.tilt = tilt;
-            this.grounded = false;
-            return;
+        const halfTrack = TANK_WIDTH / 2 - 2;
+        const left = Math.max(0, Math.ceil(this.x - halfTrack));
+        const right = Math.min(this._terrain.width - 1, Math.floor(this.x + halfTrack));
+        const samples = [];
+        for (let tx = left; tx <= right; tx++) {
+            samples.push({ dx: tx - this.x, y: this._terrainAt(tx) });
+        }
+        if (samples.length === 0) return { y: this._terrainAt(this.x), tilt: 0 };
+
+        const meanX = samples.reduce((sum, sample) => sum + sample.dx, 0) / samples.length;
+        const meanY = samples.reduce((sum, sample) => sum + sample.y, 0) / samples.length;
+        let covariance = 0;
+        let variance = 0;
+        for (const sample of samples) {
+            covariance += (sample.dx - meanX) * (sample.y - meanY);
+            variance += (sample.dx - meanX) ** 2;
         }
 
-        this.y = (ly + ry) / 2;
-        this.tilt = tilt;
+        const maxSlope = Math.tan((TANK_WALL_DETACH_DEG - 2) * Math.PI / 180);
+        const slope = variance > 0
+            ? Math.max(-maxSlope, Math.min(maxSlope, covariance / variance))
+            : 0;
+
+        // Canvas Y increases downwards. The minimum intercept creates a support line
+        // that touches the highest terrain point and never cuts through a side wall.
+        let supportY = Infinity;
+        for (const sample of samples) {
+            supportY = Math.min(supportY, sample.y - slope * sample.dx);
+        }
+
+        return { y: supportY, tilt: Math.atan(slope) };
+    }
+
+    settleOnTerrain() {
+        if (!this._terrain || this.buried) return;
+        const pose = this._getSupportPose();
+        this.y = pose.y;
+        this.tilt = pose.tilt;
         this.grounded = true;
         this.vy = 0;
     }
@@ -81,21 +111,22 @@ export class Tank {
     }
 
     _computeTilt() {
-        const lx = this.x - TANK_WIDTH / 2 + 4;
-        const rx = this.x + TANK_WIDTH / 2 - 4;
-        return Math.atan2(this._terrainAt(rx) - this._terrainAt(lx), rx - lx);
+        return this._getSupportPose().tilt;
     }
 
     _supportedFraction() {
-        const left = Math.floor(this.x - TANK_WIDTH / 2);
-        const right = Math.ceil(this.x + TANK_WIDTH / 2);
-        let supported = 0, total = 0;
+        const pose = this._getSupportPose();
+        const slope = Math.tan(pose.tilt);
+        const left = Math.max(0, Math.floor(this.x - TANK_WIDTH / 2 + 2));
+        const right = Math.min(this._terrain.width - 1, Math.ceil(this.x + TANK_WIDTH / 2 - 2));
+        let contacts = 0;
+        let total = 0;
         for (let tx = left; tx <= right; tx++) {
             total++;
-            const ty = this._terrainAt(tx);
-            if (this.y >= ty - 4) supported++;
+            const lineY = pose.y + slope * (tx - this.x);
+            if (Math.abs(this._terrainAt(tx) - lineY) <= 7) contacts++;
         }
-        return total > 0 ? supported / total : 0;
+        return total > 0 ? contacts / total : 0;
     }
 
     update() {
@@ -113,17 +144,20 @@ export class Tank {
             }
         }
 
-        const supportFrac = this._supportedFraction();
-        const slope = this._computeTilt();
-        const slopeDeg = Math.abs(slope) * 180 / Math.PI;
-        const steepWall = slopeDeg > TANK_WALL_DETACH_DEG;
-        const wellSupported = supportFrac > 0.5;
+        let support = this._getSupportPose();
         const canvasWidth = this._terrain.width;
+        const touchingSupport = this.y >= support.y - 2;
 
-        if (wellSupported && !steepWall) {
+        if (touchingSupport) {
+            // Landing and resting use the same support solution. Never alternate between
+            // the centre floor and the two trench walls on consecutive frames.
+            this.y = support.y;
+            this.tilt = support.tilt;
             this.grounded = true;
             this.vy = 0;
-            const downhillDir = slope > 0 ? 1 : -1;
+
+            const slopeDeg = Math.abs(support.tilt) * 180 / Math.PI;
+            const downhillDir = support.tilt > 0 ? 1 : -1;
             if (slopeDeg > TANK_SLIDE_START_DEG) {
                 const slideFactor = Math.min(1, (slopeDeg - TANK_SLIDE_START_DEG) / (TANK_WALL_DETACH_DEG - TANK_SLIDE_START_DEG));
                 this.vx += downhillDir * (0.03 + slideFactor * 0.22);
@@ -136,28 +170,29 @@ export class Tank {
             if (clampedX !== this.x) this.vx = 0;
             this.x = clampedX;
             this.settleOnTerrain();
+            return;
+        }
+
+        // The tank is above the support envelope: let gravity bring it down. After moving,
+        // test against the newly sampled envelope so a fast fall cannot tunnel through it.
+        this.grounded = false;
+        const slopeDeg = Math.abs(support.tilt) * 180 / Math.PI;
+        if (slopeDeg > TANK_AIR_DRIFT_DEG) this.vx += (support.tilt > 0 ? 1 : -1) * 0.05;
+        this.vy += GRAVITY * 1.7;
+        this.vx *= 0.995;
+        this.vx = Math.max(-4.2, Math.min(4.2, this.vx));
+        this.x += this.vx;
+        const clampedX = Math.max(TANK_WIDTH / 2, Math.min(canvasWidth - TANK_WIDTH / 2, this.x));
+        if (clampedX !== this.x) this.vx = 0;
+        this.x = clampedX;
+        this.y += this.vy;
+
+        support = this._getSupportPose();
+        if (this.vy >= 0 && this.y >= support.y - 2) {
+            this.vx *= 0.75;
+            this.settleOnTerrain();
         } else {
-            this.grounded = false;
-            const downhillDir = slope > 0 ? 1 : -1;
-            if (slopeDeg > TANK_AIR_DRIFT_DEG) this.vx += downhillDir * 0.05;
-            this.vy += GRAVITY * 1.7;
-            this.vx *= 0.995;
-            this.vx = Math.max(-4.2, Math.min(4.2, this.vx));
-            this.x += this.vx;
-            this.y += this.vy;
-            const clampedX = Math.max(TANK_WIDTH / 2, Math.min(canvasWidth - TANK_WIDTH / 2, this.x));
-            if (clampedX !== this.x) this.vx = 0;
-            this.x = clampedX;
-            const centerTerrain = this._terrainAt(this.x);
-            const landedTilt = this._computeTilt();
-            const landedSupport = this._supportedFraction();
-            if (this.y >= centerTerrain - 1 && landedSupport > 0.45 && Math.abs(landedTilt) < (TANK_WALL_DETACH_DEG * Math.PI / 180)) {
-                this.vy = 0;
-                this.vx *= 0.75;
-                this.settleOnTerrain();
-            } else {
-                this.tilt = landedTilt;
-            }
+            this.tilt = support.tilt;
         }
     }
 
