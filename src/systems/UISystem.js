@@ -5,6 +5,12 @@
 import { MAX_FUEL } from '../utils/constants.js';
 import { WeaponDraft } from '../rules/WeaponDraft.js';
 
+export function formatScore(score) {
+    const numeric = Number.isFinite(score) ? score : 0;
+    const rounded = Math.round((numeric + Number.EPSILON) * 10) / 10;
+    return (Object.is(rounded, -0) ? 0 : rounded).toFixed(1);
+}
+
 export class UISystem {
     constructor(eventBus) {
         this._eventBus = eventBus;
@@ -24,8 +30,8 @@ export class UISystem {
     updateScoreboard(matchRules) {
         const p1 = document.getElementById('p1-score');
         const p2 = document.getElementById('p2-score');
-        if (p1) p1.textContent = String(Math.round(matchRules.scores[0]));
-        if (p2) p2.textContent = String(Math.round(matchRules.scores[1]));
+        if (p1) p1.textContent = formatScore(matchRules.scores[0]);
+        if (p2) p2.textContent = formatScore(matchRules.scores[1]);
         const round = document.getElementById('round-display');
         if (round) {
             const completedVolleys = Math.floor(matchRules.shotsTaken / 2);
@@ -166,7 +172,7 @@ export class UISystem {
         const isTie = winner.index === -1;
         overlay.innerHTML = `
             <h1 style="color:${winner.color}">${isTie ? 'DRAW GAME' : `${winner.text} WINS!`}</h1>
-            <p class="gameover-score">FINAL SCORE · ${winner.scores[0]} — ${winner.scores[1]}</p>
+            <p class="gameover-score">FINAL SCORE · ${formatScore(winner.scores[0])} — ${formatScore(winner.scores[1])}</p>
             <button id="start-btn" style="font-size:24px;padding:15px 40px;margin-top:20px;">PLAY AGAIN</button>`;
         overlay.style.display = 'flex';
         document.getElementById('start-btn')?.addEventListener('click', () => {
