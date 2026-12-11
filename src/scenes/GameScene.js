@@ -42,18 +42,63 @@ export class GameScene {
         this._pendingShots = 0;
         this.matchRules = null;
         this.canvasManager.setResizeCallback((w, h) => {
-            const oldH = this.terrain.height || h;
+            const oldHeight = this.terrain.height || h;
             const ratio = this.terrain.resize(w, h);
             if (ratio) {
+                const scaleY = h / oldHeight;
                 this.tanks.forEach(t => {
                     t.x = Math.max(TANK_WIDTH / 2, Math.min(w - TANK_WIDTH / 2, t.x * ratio));
                     t.vx = 0;
-                    if (t.buried) t.y = t.y * h / oldH;
+                    if (t.buried) t.y *= scaleY;
                     t.settleOnTerrain();
                 });
+                this._resizeActiveEntities(ratio, scaleY);
             }
             this.terrainSystem.handleResize();
         });
+    }
+
+    // Keep every live world-space effect aligned with the resized terrain. Scaling
+    // projectile velocity as well as position prevents a resize mid-flight from
+    // changing the shell's direction or leaving its previous-position sweep behind.
+    _resizeActiveEntities(scaleX, scaleY) {
+        const scaleRadius = Math.min(scaleX, scaleY);
+        const scalePoint = entity => {
+            if (!entity) return;
+            for (const key of ['x', 'prevX', '_spawnX']) {
+                if (Number.isFinite(entity[key])) entity[key] *= scaleX;
+            }
+            for (const key of ['y', 'prevY', '_spawnY']) {
+                if (Number.isFinite(entity[key])) entity[key] *= scaleY;
+            }
+        };
+
+        for (const projectile of this.projectiles) {
+            scalePoint(projectile);
+            if (Number.isFinite(projectile.vx)) projectile.vx *= scaleX;
+            if (Number.isFinite(projectile.vy)) projectile.vy *= scaleY;
+            if (Number.isFinite(projectile.radius)) projectile.radius *= scaleRadius;
+            if (Number.isFinite(projectile._minTravel)) projectile._minTravel *= scaleRadius;
+            if (Number.isFinite(projectile.distance)) projectile.distance *= scaleRadius;
+        }
+
+        for (const particle of this.particles) {
+            scalePoint(particle);
+            if (Number.isFinite(particle.vx)) particle.vx *= scaleX;
+            if (Number.isFinite(particle.vy)) particle.vy *= scaleY;
+            if (Number.isFinite(particle.size)) particle.size *= scaleRadius;
+        }
+
+        for (const text of this.texts) {
+            scalePoint(text);
+            if (Number.isFinite(text.radius)) text.radius *= scaleRadius;
+            if (Number.isFinite(text.rise)) text.rise *= scaleY;
+        }
+
+        for (const fireZone of this._fireZones || []) {
+            scalePoint(fireZone);
+            if (Number.isFinite(fireZone.radius)) fireZone.radius *= scaleRadius;
+        }
     }
 
     async start(loadouts) {
