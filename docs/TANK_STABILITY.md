@@ -1,4 +1,4 @@
-# Tank stability in narrow trenches
+# Tank stability across terrain deformation
 
 ## Defect
 
@@ -16,4 +16,22 @@ The previous tank solver averaged terrain heights at the left and right ends of 
 - Verifies the tank's support line does not penetrate terrain anywhere across the tracks.
 - Drops a tank from above the trench and checks that it lands once and remains stable.
 
-The solver is deterministic for a fixed terrain height map. This is a targeted fix for narrow trench contact; it does not claim to reproduce every detail of the proprietary original game's suspension or collision physics.
+## Terrain deformation
+
+The live terrain can move farther than the two-pixel contact tolerance in a single update
+when `updateMelt` processes a long elapsed interval. Previously, a tank that had been
+grounded was then treated as airborne and gravity tried to catch up with the receding
+surface. The tank could visibly lag behind the ground and appear embedded in it.
+
+`Tank.update()` now remembers whether the tank was grounded before it samples the new
+support pose. If that support has moved down beyond the contact tolerance, the tank stays
+attached to the updated support pose. Tanks that were already airborne are not carried by
+the changing terrain and continue to fall normally.
+
+Two regression tests cover both sides of this behavior using the real `Terrain` mutation
+and melt methods: a grounded tank follows a crater that recedes by more than two pixels in
+one update, while an airborne tank remains airborne and continues under gravity.
+
+The solver is deterministic for a fixed terrain height map. These are targeted stability
+fixes for narrow-trench contact and moving terrain; they do not claim to reproduce every
+detail of the proprietary original game's suspension or collision physics.

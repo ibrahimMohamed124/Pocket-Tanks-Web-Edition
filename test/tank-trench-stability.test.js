@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Tank } from '../src/entities/Tank.js';
 import { EventBus } from '../src/core/EventBus.js';
+import { Terrain } from '../src/entities/Terrain.js';
 
 function makeTrench() {
     const width = 240;
@@ -17,6 +18,17 @@ function makeTrench() {
             return heightMap[Math.max(0, Math.min(width - 1, Math.round(x)))];
         },
     };
+}
+
+function makeFlatTerrain(surfaceY = 300) {
+    const terrain = new Terrain(new EventBus());
+    terrain.width = 600;
+    terrain.height = 600;
+    terrain.heightMap = new Array(terrain.width).fill(surfaceY);
+    terrain.target = terrain.heightMap.slice();
+    terrain.velocity = new Array(terrain.width).fill(0);
+    terrain.grassLine = terrain.heightMap.slice();
+    return terrain;
 }
 
 test('tank remains stable in a narrow U-shaped trench instead of bouncing between floor and walls', () => {
@@ -68,4 +80,42 @@ test('a falling tank lands once on the support envelope and stays grounded', () 
     const settledY = tank.y;
     for (let frame = 0; frame < 180; frame++) tank.update();
     assert.ok(Math.abs(tank.y - settledY) < 0.01);
+});
+
+
+test('a grounded tank follows the terrain when a crater recedes faster than one physics tick', () => {
+    const terrain = makeFlatTerrain();
+    const tank = new Tank(300, '#00f', false, new EventBus());
+    tank.setTerrain(terrain);
+    tank.settleOnTerrain();
+    const startingY = tank.y;
+
+    // A long terrain update can move the live surface by more than the normal
+    // two-pixel contact tolerance before the tank gets its next physics update.
+    terrain.destroy(300, 300, 200);
+    terrain.updateMelt(100);
+    const deformedSupport = tank._getSupportPose();
+    assert.ok(deformedSupport.y > startingY + 2, 'the crater must move the support surface down');
+
+    tank.update();
+
+    assert.equal(tank.grounded, true, 'a tank that was grounded must remain attached to the receding surface');
+    assert.equal(tank.vy, 0, 'surface movement must not turn a supported tank into a falling tank');
+    assert.ok(Math.abs(tank.y - tank._getSupportPose().y) < 0.001, 'the tank must be placed on the deformed support pose');
+});
+
+test('an airborne tank still falls when the terrain recedes beneath it', () => {
+    const terrain = makeFlatTerrain();
+    const tank = new Tank(300, '#00f', false, new EventBus());
+    tank.setTerrain(terrain);
+    tank.y = 200;
+    tank.grounded = false;
+
+    terrain.destroy(300, 300, 200);
+    terrain.updateMelt(100);
+    const airborneY = tank.y;
+    tank.update();
+
+    assert.equal(tank.grounded, false, 'an airborne tank must not be attached to a surface it was not resting on');
+    assert.ok(tank.y > airborneY, 'gravity must continue moving the airborne tank down');
 });
