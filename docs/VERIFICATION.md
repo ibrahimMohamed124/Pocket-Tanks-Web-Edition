@@ -2,13 +2,14 @@
 
 ## Automated tests
 
-Run with `npm test` on Node.js 22.16.0. Result: **28 passing, 0 failing**.
+Run with `npm test` on Node.js 22.16.0. Result: **37 passing, 0 failing**.
 
 Coverage includes:
 
 - Two-player 10-weapon loadouts, unique weapon assignment, alternating turns, 10 volleys, score wins and draws.
 - Opponent damage scoring, self-damage deductions, and four movement actions that do not refresh when turns change.
 - Fixed-step simulation consistency at 30, 60, 144, and 240 Hz; keyboard mapping, input gating, and the 0–359 degree aim range.
+- Tank stability in narrow trenches, support-line terrain clearance, normal landing, grounded-tank tracking during fast terrain deformation, and continued falling for tanks already airborne.
 - Alternating weapon draft, duplicate prevention, random completion, and selection of 20 unique weapons from the original 30-weapon pool.
 - Tracer angle offsets, terminal Zapper hits, Pineapple proximity splitting, 160 Hail Storm pellets, Homing Worm tunnelling, score-owner propagation, and global projectile/particle caps.
 - Synthesized weapon sound fallbacks rather than requests for sound files that are absent from the provided archive.

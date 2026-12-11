@@ -144,9 +144,16 @@ export class Tank {
             }
         }
 
+        const wasGrounded = this.grounded;
         let support = this._getSupportPose();
         const canvasWidth = this._terrain.width;
-        const touchingSupport = this.y >= support.y - 2;
+        // Terrain can move farther than the contact tolerance during a long frame
+        // (updateMelt deliberately caps its work rather than catching up without a
+        // bound). A tank that was grounded must be carried with a receding surface;
+        // otherwise gravity starts it falling from the old surface and it can lag
+        // behind the terrain until it appears embedded in the ground.
+        const followingRecedingSurface = wasGrounded && support.y > this.y + 2;
+        const touchingSupport = this.y >= support.y - 2 || followingRecedingSurface;
 
         if (touchingSupport) {
             // Landing and resting use the same support solution. Never alternate between
