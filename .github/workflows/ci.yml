@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Test and build
+    name: Unit tests and production build
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,10 +44,65 @@ jobs:
         with:
           path: dist
 
+  e2e:
+    name: Playwright cross-browser and mobile tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out pull request branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright test tooling
+        run: npm install --no-audit --no-fund
+
+      - name: Install Chromium, Firefox and WebKit
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      - name: Generate and bootstrap approved screenshot baselines
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/playwright-e2e-cross-browser-visual'
+        run: npm run test:e2e:update
+
+      - name: Commit initial screenshot baselines
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/playwright-e2e-cross-browser-visual'
+        env:
+          GITHUB_HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [ -n "$(git status --porcelain e2e/__screenshots__)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add e2e/__screenshots__
+            git commit -m "test: add approved Playwright screenshot baselines"
+            git push origin "HEAD:${GITHUB_HEAD_REF}"
+          fi
+          npm run test:e2e
+
+      - name: Run Playwright suite
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || github.head_ref != 'test/playwright-e2e-cross-browser-visual'
+        run: npm run test:e2e
+
+      - name: Upload Playwright report and failure artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-${{ github.run_id }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
   deploy:
     name: Deploy to GitHub Pages
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: verify
+    needs: [verify, e2e]
     runs-on: ubuntu-latest
     permissions:
       pages: write
