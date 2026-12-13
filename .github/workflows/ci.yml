@@ -47,10 +47,11 @@ jobs:
   e2e:
     name: Playwright cross-browser and mobile tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
     steps:
-      - name: Check out pull request branch
+      - name: Check out repository
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
@@ -66,26 +67,7 @@ jobs:
       - name: Install Chromium, Firefox and WebKit
         run: npx playwright install --with-deps chromium firefox webkit
 
-      - name: Generate and bootstrap approved screenshot baselines
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/playwright-e2e-cross-browser-visual'
-        run: npm run test:e2e:update
-
-      - name: Commit initial screenshot baselines
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/playwright-e2e-cross-browser-visual'
-        env:
-          GITHUB_HEAD_REF: ${{ github.head_ref }}
-        run: |
-          if [ -n "$(git status --porcelain e2e/__screenshots__)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add e2e/__screenshots__
-            git commit -m "test: add approved Playwright screenshot baselines"
-            git push origin "HEAD:${GITHUB_HEAD_REF}"
-          fi
-          npm run test:e2e
-
-      - name: Run Playwright suite
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || github.head_ref != 'test/playwright-e2e-cross-browser-visual'
+      - name: Run Playwright suite and visual regression checks
         run: npm run test:e2e
 
       - name: Upload Playwright report and failure artifacts
