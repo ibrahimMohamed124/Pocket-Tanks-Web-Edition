@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = path.join(root, 'src');
 const packageJson = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-const versionPattern = /^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$/;
+const versionPattern = /^[0-9]+[.][0-9]+[.][0-9]+(?:-[0-9A-Za-z.-]+)?(?:[+][0-9A-Za-z.-]+)?$/;
 if (typeof packageJson.version !== 'string' || !versionPattern.test(packageJson.version)) {
     throw new Error(`Invalid package version: ${packageJson.version}`);
 }
@@ -54,7 +54,7 @@ try {
 
 await writeFile(
     path.join(dist, 'version.json'),
-    `${JSON.stringify({ name: packageJson.name, version: packageJson.version }, null, 2)}\\n`,
+    `${JSON.stringify({ name: packageJson.name, version: packageJson.version }, null, 2)}${String.fromCharCode(10)}`,
 );
 
 console.log(`Build complete for ${packageJson.name}@${packageJson.version}: ${jsFiles.length} JavaScript modules validated and copied to dist/.`);
