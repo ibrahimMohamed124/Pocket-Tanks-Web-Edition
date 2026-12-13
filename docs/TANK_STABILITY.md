@@ -1,4 +1,4 @@
-# Tank stability in narrow trenches
+# Tank stability across terrain deformation
 
 ## Defect
 
@@ -10,10 +10,16 @@ The previous tank solver averaged terrain heights at the left and right ends of 
 
 ## Regression coverage
 
-`test/tank-trench-stability.test.js` includes three checks:
+`test/tank-trench-stability.test.js` covers the trench solver, support-line clearance, normal landing, a grounded tank following a large direct terrain-melt update, and an already-airborne tank continuing to fall.
 
-- Simulates 600 frames in a narrow U-shaped trench and asserts zero grounded/airborne transitions, zero vertical velocity, and less than 0.01 px of vertical drift.
-- Verifies the tank's support line does not penetrate terrain anywhere across the tracks.
-- Drops a tank from above the trench and checks that it lands once and remains stable.
+`test/game-scene-terrain-deformation.test.js` exercises the actual `GameScene.update()` orchestration:
 
-The solver is deterministic for a fixed terrain height map. This is a targeted fix for narrow trench contact; it does not claim to reproduce every detail of the proprietary original game's suspension or collision physics.
+- Sends a 100ms render-frame delta through `GameScene.update()` and verifies that the fixed-step clock runs five 60Hz simulation steps.
+- Verifies that every step updates terrain melting before tank physics, and that the grounded tank remains on its support pose throughout the crater deformation.
+- Verifies that a tank which started airborne continues falling instead of being attached to the changing surface.
+
+## Fixed-step behavior and scope
+
+The direct `Terrain.updateMelt(100)` unit test is defensive coverage for callers that pass a long interval straight to the terrain. It is not the normal gameplay update path. `GameScene.update()` caps a 100ms render-frame delta to five fixed steps and calls `Terrain.updateMelt(1000 / 60)` immediately before `Tank.update()` in each step. The integration test now protects that real execution order.
+
+The solver is deterministic for a fixed terrain height map. These are targeted stability fixes for narrow-trench contact and moving terrain; they do not claim to reproduce every detail of the proprietary original game's suspension or collision physics.
