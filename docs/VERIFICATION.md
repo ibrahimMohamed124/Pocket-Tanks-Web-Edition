@@ -2,7 +2,7 @@
 
 ## Automated tests
 
-Run with `npm test` on Node.js 22.16.0. Result: **39 passing, 0 failing** (after the GameScene terrain-deformation integration tests).
+Run with `npm test` on Node.js 22.16.0. Result: **43 passing, 0 failing** (after the GameScene integration and bottom control-bar boundary tests).
 
 Coverage includes:
 
@@ -11,6 +11,7 @@ Coverage includes:
 - Fixed-step simulation consistency at 30, 60, 144, and 240 Hz; keyboard mapping, input gating, and the 0–359 degree aim range.
 - Tank stability in narrow trenches, support-line terrain clearance, normal landing, direct terrain-deformation behavior, and airborne gravity behavior.
 - GameScene integration across a 100ms render frame, verifying five paired 60Hz terrain/tank updates and continued falling for an already-airborne tank.
+- Tank playfield boundary tests for repeated deep terrain blasts, responsive control-bar resizing, unobstructed terrain above the HUD, and airborne landing at the visible playfield limit.
 - Alternating weapon draft, duplicate prevention, random completion, and selection of 20 unique weapons from the original 30-weapon pool.
 - Tracer angle offsets, terminal Zapper hits, Pineapple proximity splitting, 160 Hail Storm pellets, Homing Worm tunnelling, score-owner propagation, and global projectile/particle caps.
 - Synthesized weapon sound fallbacks rather than requests for sound files that are absent from the provided archive.

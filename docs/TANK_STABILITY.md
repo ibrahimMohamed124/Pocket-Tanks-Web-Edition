@@ -23,3 +23,10 @@ The previous tank solver averaged terrain heights at the left and right ends of 
 The direct `Terrain.updateMelt(100)` unit test is defensive coverage for callers that pass a long interval straight to the terrain. It is not the normal gameplay update path. `GameScene.update()` caps a 100ms render-frame delta to five fixed steps and calls `Terrain.updateMelt(1000 / 60)` immediately before `Tank.update()` in each step. The integration test now protects that real execution order.
 
 The solver is deterministic for a fixed terrain height map. These are targeted stability fixes for narrow-trench contact and moving terrain; they do not claim to reproduce every detail of the proprietary original game's suspension or collision physics.
+
+
+## Bottom control-bar boundary
+
+The canvas fills the viewport, but `#bottom-bar` is a responsive DOM overlay. `GameScene` now reads the bar's live top edge relative to the canvas and passes that boundary to every tank. The tank support solver reserves the visual lower extent of the hull/shadow (and shield when active), so the tank is held above the controls rather than following a deep crater behind them. The boundary is refreshed during fixed-step updates, game start, and canvas resize.
+
+`test/tank-playfield-boundary.test.js` covers repeated deep blasts, a responsive bar moving upward, terrain that remains safely above the controls, and a falling tank reaching the playfield limit.

@@ -8,7 +8,7 @@ import { Tank } from '../entities/Tank.js';
 import { Projectile } from '../entities/Projectile.js';
 import { Particle, FloatingText } from '../entities/Particle.js';
 import {
-    MAX_PARTICLES, MAX_PROJECTILES, MAX_TEXTS, HAIL_PELLET_COUNT, TANK_WIDTH, TANK_HEIGHT
+    MAX_PARTICLES, MAX_PROJECTILES, MAX_TEXTS, HAIL_PELLET_COUNT, TANK_WIDTH, TANK_HEIGHT, TANK_UI_GAP
 } from '../utils/constants.js';
 import { MatchRules } from '../rules/MatchRules.js';
 import { consumeFixedSteps } from '../utils/FixedStepClock.js';
@@ -46,6 +46,7 @@ export class GameScene {
             const ratio = this.terrain.resize(w, h);
             if (ratio) {
                 const scaleY = h / oldHeight;
+                this._syncTankPlayfieldBounds();
                 this.tanks.forEach(t => {
                     t.x = Math.max(TANK_WIDTH / 2, Math.min(w - TANK_WIDTH / 2, t.x * ratio));
                     t.vx = 0;
@@ -56,6 +57,26 @@ export class GameScene {
             }
             this.terrainSystem.handleResize();
         });
+    }
+
+    // Read the control bar's live position so tanks stop above it on every screen size.
+    // The canvas is full-screen, while the bottom controls are a responsive DOM overlay.
+    _syncTankPlayfieldBounds() {
+        let bottomY = Number.isFinite(this.canvasManager.height)
+            ? this.canvasManager.height
+            : Infinity;
+
+        const bottomBar = globalThis.document?.getElementById?.('bottom-bar');
+        const barRect = bottomBar?.getBoundingClientRect?.();
+        if (barRect && barRect.height > 0 && Number.isFinite(barRect.top)) {
+            const canvasRect = this.canvasManager.canvas?.getBoundingClientRect?.();
+            const canvasTop = Number.isFinite(canvasRect?.top) ? canvasRect.top : 0;
+            bottomY = Math.min(bottomY, barRect.top - canvasTop);
+        }
+
+        if (!Number.isFinite(bottomY)) return;
+        const safeBottomY = Math.max(0, bottomY - TANK_UI_GAP);
+        this.tanks.forEach(tank => tank.setPlayfieldBottomY?.(safeBottomY));
     }
 
     // Keep every live world-space effect aligned with the resized terrain. Scaling
@@ -115,6 +136,7 @@ export class GameScene {
             new Tank(this.canvasManager.width * 0.85, '#2266ff', false, this.eventBus),
         ];
         this.tanks.forEach(tank => tank.setTerrain(this.terrain));
+        this._syncTankPlayfieldBounds();
         this.tanks.forEach(tank => tank.settleOnTerrain());
 
         this.currentPlayer = 0;
@@ -682,6 +704,7 @@ export class GameScene {
     }
 
     _step(deltaMs) {
+        this._syncTankPlayfieldBounds();
         if (this.terrain.updateMelt(deltaMs)) this.terrainSystem.markDirty();
 
         this.tanks.forEach(t => t.update());
