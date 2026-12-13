@@ -1,10 +1,15 @@
-import { access, cp, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = path.join(root, 'src');
+const packageJson = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+const versionPattern = /^[0-9]+[.][0-9]+[.][0-9]+(?:-[0-9A-Za-z.-]+)?(?:[+][0-9A-Za-z.-]+)?$/;
+if (typeof packageJson.version !== 'string' || !versionPattern.test(packageJson.version)) {
+    throw new Error(`Invalid package version: ${packageJson.version}`);
+}
 const jsFiles = [];
 
 async function walk(directory) {
@@ -47,4 +52,9 @@ try {
     // Sound assets are optional; procedural SFX keep the game playable without them.
 }
 
-console.log(`Build complete: ${jsFiles.length} JavaScript modules validated and copied to dist/.`);
+await writeFile(
+    path.join(dist, 'version.json'),
+    `${JSON.stringify({ name: packageJson.name, version: packageJson.version }, null, 2)}${String.fromCharCode(10)}`,
+);
+
+console.log(`Build complete for ${packageJson.name}@${packageJson.version}: ${jsFiles.length} JavaScript modules validated and copied to dist/.`);
