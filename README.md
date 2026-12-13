@@ -26,6 +26,18 @@ npm run preview
 
 The build validates every JavaScript module and copies the static app to `dist/`. The game uses native ES modules, so no bundler is required. `npm run preview` serves the built output at `http://localhost:4173`.
 
+## Production hosting
+
+Production hosting uses GitHub Pages. Pull requests run tests and build validation without deploying; successful pushes to `main` publish the generated `dist/` directory automatically.
+
+Before the first deployment, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. The expected site URL is:
+
+`https://ibrahimmohamed124.github.io/Pocket-Tanks-Web-Edition/`
+
+The generated `version.json` file exposes the package name and release version.
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for hosting setup, deployment behavior, and release instructions.
+
 ## Tests
 
 ```bash
