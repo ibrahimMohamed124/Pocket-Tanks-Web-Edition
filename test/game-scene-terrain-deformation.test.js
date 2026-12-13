@@ -63,8 +63,10 @@ function observeFixedStepOrder(terrain, tank) {
 
     tank.update = () => {
         order.push('tank');
+        const supportRecession = tank._getSupportPose().y - tank.y;
         updateTank();
         tankStates.push({
+            supportRecession,
             grounded: tank.grounded,
             y: tank.y,
             supportY: tank._getSupportPose().y,
@@ -78,7 +80,7 @@ function expectedFiveStepOrder() {
     return Array.from({ length: 5 }, () => ['terrain', 'tank']).flat();
 }
 
-test('GameScene splits a 100ms render frame into paired fixed terrain and tank updates', () => {
+test('GameScene splits a 100ms render frame into paired fixed terrain and tank updates', (t) => {
     const { scene, terrain, tank } = makeGameScene();
     const observed = observeFixedStepOrder(terrain, tank);
 
@@ -94,6 +96,9 @@ test('GameScene splits a 100ms render frame into paired fixed terrain and tank u
     }
 
     assert.equal(observed.tankStates.length, 5);
+    const maxSupportRecession = Math.max(...observed.tankStates.map(state => state.supportRecession));
+    t.diagnostic(`Maximum support recession before tank physics: ${maxSupportRecession.toFixed(3)}px per 60Hz tick.`);
+
     for (const state of observed.tankStates) {
         assert.equal(state.grounded, true,
             'a tank resting on the terrain must remain grounded through each real GameScene step');
