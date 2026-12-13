@@ -3,7 +3,7 @@
 ## Automated tests
 
 
-Run with `npm test` on Node.js 22.16.0. Result: **48 passing, 0 failing** (after the GameScene integration and bottom control-bar boundary tests).
+Run with `npm test` on Node.js 22.16.0. Result: **51 passing, 0 failing** (after the GameScene integration and bottom control-bar boundary tests).
 
 Coverage includes:
 

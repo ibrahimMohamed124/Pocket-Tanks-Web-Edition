@@ -282,3 +282,45 @@ test('custom multi-shot effects request turn completion even when no projectile 
 
     for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
 });
+
+
+test('Crazy Ivan requests turn completion if the projectile cap rejects all fragments', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.eventBus = new EventBus();
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({ active: true }));
+    scene._weaponUnsubs = [];
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id], playSpecial() {} };
+    let requested = false;
+    scene._requestTurnEnd = () => { requested = true; };
+    scene._bindWeaponEvents();
+
+    scene.eventBus.emit('weapon:crazyIvan', {
+        projectile: { x: 120, y: 120, owner: { isP1: true } },
+        target: { x: 180, y: 110 },
+        weapon: WEAPONS.crazyivan,
+    });
+
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+    assert.equal(requested, true);
+    for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
+});
+
+test('Scatter Shot requests turn completion if the projectile cap rejects all fragments', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.eventBus = new EventBus();
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({ active: true }));
+    scene._weaponUnsubs = [];
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id], playSpecial() {} };
+    let requested = false;
+    scene._requestTurnEnd = () => { requested = true; };
+    scene._bindWeaponEvents();
+
+    scene.eventBus.emit('weapon:scatterShot', {
+        projectile: { x: 120, y: 120, owner: { isP1: true } },
+        weapon: WEAPONS.scattershot,
+    });
+
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+    assert.equal(requested, true);
+    for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
+});
