@@ -42,6 +42,15 @@ jobs:
       - name: Build production site
         run: npm run build
 
+      - name: Install Playwright test tooling
+        run: npm install --no-audit --no-fund
+
+      - name: Install Chromium, Firefox and WebKit
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      - name: Run cross-browser E2E and visual regression tests
+        run: npm run test:e2e
+
       - name: Package production build and checksum
         env:
           RELEASE_TAG: ${{ github.ref_name }}
