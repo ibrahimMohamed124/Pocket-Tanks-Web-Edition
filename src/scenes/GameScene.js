@@ -191,6 +191,10 @@ export class GameScene {
                     }
                 });
                 if (label) this.texts.push(new FloatingText(tank.x, tank.y - 50, label, weapon.color || '#ffffff'));
+                // A burst can be rejected when the projectile cap is saturated. Request
+                // turn completion up front so a weapon never leaves the match stuck waiting
+                // for an impact that will never happen. Active/pending shots still gate it.
+                this._requestTurnEnd(900);
             }),
             this.eventBus.on('weapon:jackhammerBounce', ({ projectile, weapon }) => {
                 projectile.x = Math.max(0, Math.min(this.terrain.width - 1, projectile.x));
@@ -229,6 +233,7 @@ export class GameScene {
                         minTravel: 0,
                     });
                 }
+                this._requestTurnEnd(900);
             }),
             this.eventBus.on('weapon:spider', ({ projectile, weapon }) => {
                 this.weaponSystem.playExplosion(weapon);
@@ -366,6 +371,7 @@ export class GameScene {
                         minTravel: 0,
                     });
                 }
+                this._requestTurnEnd(900);
             }),
             this.eventBus.on('weapon:pineapple', ({ projectile, weapon, target, proximity }) => {
                 this.weaponSystem.playSpecial(weapon);
@@ -550,16 +556,27 @@ export class GameScene {
         };
     }
 
+    _activeProjectileCount() {
+        // An impact callback runs before _step removes its now-inactive source projectile.
+        // Count only live projectiles so that source's slot can be reused by its fragments.
+        return this.projectiles.reduce(
+            (count, projectile) => count + (projectile && projectile.active !== false ? 1 : 0),
+            0,
+        );
+    }
+
     _spawnProjectileFromTank(tank, weaponId, angle = tank.angle, power = tank.power, options = {}) {
-        if (this.projectiles.length >= MAX_PROJECTILES) return null;
+        if (this._activeProjectileCount() >= MAX_PROJECTILES) return null;
         const tip = this._barrelTip(tank);
         const weapon = this.weaponSystem.getWeapon(weaponId);
         this._spawnParticle(tip.x, tip.y, weapon.color || '#ffffaa', 8);
-        this.projectiles.push(new Projectile(tip.x, tip.y, angle, power, weaponId, weapon, tank, options));
+        const projectile = new Projectile(tip.x, tip.y, angle, power, weaponId, weapon, tank, options);
+        this.projectiles.push(projectile);
+        return projectile;
     }
 
     _spawnFreeProjectile(x, y, weaponId, owner, options = {}) {
-        if (this.projectiles.length >= MAX_PROJECTILES) return null;
+        if (this._activeProjectileCount() >= MAX_PROJECTILES) return null;
         const weapon = this.weaponSystem.getWeapon(weaponId);
         const projectile = new Projectile(x, y, 0, 1, weaponId, weapon, owner, options);
         this.projectiles.push(projectile);
