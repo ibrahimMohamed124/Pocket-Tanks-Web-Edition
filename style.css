@@ -250,26 +250,69 @@ canvas {
     line-height: 1.2;
 }
 
-/* Weapon select */
+/* In-match weapon picker */
 #weapon-select {
-    background: linear-gradient(180deg, #1e1e1e, #111);
-    color: #ddd;
-    border: 2px solid #444;
-    border-top-color: #555;
-    border-left-color: #555;
-    border-bottom-color: #222;
-    border-right-color: #222;
-    padding: 4px 8px;
+    -webkit-appearance: none;
+    appearance: none;
+    color-scheme: dark;
+    min-width: 140px;
+    min-height: 38px;
+    padding: 7px 34px 7px 10px;
+    color: #f0f0f0;
+    background-color: #171717;
+    background-image:
+        linear-gradient(45deg, transparent 50%, var(--accent-yellow) 50%),
+        linear-gradient(135deg, var(--accent-yellow) 50%, transparent 50%),
+        linear-gradient(180deg, #292929 0%, #151515 100%);
+    background-position:
+        calc(100% - 16px) 50%,
+        calc(100% - 10px) 50%,
+        0 0;
+    background-size: 6px 6px, 6px 6px, 100% 100%;
+    background-repeat: no-repeat;
+    border: 1px solid #555;
+    border-top-color: #777;
+    border-left-color: #777;
+    border-bottom-color: #090909;
+    border-right-color: #090909;
+    border-radius: 3px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 5px rgba(0,0,0,0.35);
     font-family: 'Oswald', sans-serif;
     font-size: 13px;
     letter-spacing: 1px;
     text-transform: uppercase;
     cursor: pointer;
-    min-width: 140px;
     outline: none;
     pointer-events: auto;
+    transition: border-color 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
 }
-#weapon-select:focus { border-color: var(--accent-yellow); }
+
+#weapon-select:hover:not(:disabled) {
+    border-color: #999;
+    filter: brightness(1.12);
+}
+
+#weapon-select:focus-visible {
+    border-color: var(--accent-yellow);
+    box-shadow: 0 0 0 2px rgba(232,184,0,0.2), inset 0 1px 0 rgba(255,255,255,0.06);
+}
+
+#weapon-select:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+#weapon-select option {
+    color: #f0f0f0;
+    background: #191919;
+    font-family: 'Oswald', sans-serif;
+    text-transform: uppercase;
+}
+
+#weapon-select option:checked {
+    color: #ffe16a;
+    background: #34300f;
+}
 
 /* Range sliders */
 input[type="range"] {

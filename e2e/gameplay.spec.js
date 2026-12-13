@@ -24,6 +24,22 @@ test('the start screen opens a 20-weapon draft and creates two 10-weapon loadout
     await expect(page.locator('#fire-btn')).toBeEnabled();
 });
  
+test('in-match weapon dropdown keeps its themed appearance and selection behavior', async ({ page }, testInfo) => {
+    const isMobile = testInfo.project.name.startsWith('mobile-');
+    await startMatch(page, isMobile);
+
+    const select = page.locator('#weapon-select');
+    await expect(select).toHaveCount(1);
+    await expect(select.locator('option')).toHaveCount(10);
+
+    const appearance = await select.evaluate(element => getComputedStyle(element).appearance);
+    expect(appearance).toBe('none');
+
+    const nextWeaponName = (await select.locator('option').nth(1).textContent()).trim();
+    await select.selectOption({ index: 1 });
+    await expect(page.locator('#weapon-display')).toHaveText(nextWeaponName);
+});
+
 test('players can move, adjust aim and power, fire and advance a complete volley', async ({ page }, testInfo) => {
     test.setTimeout(90_000);
     const isMobile = testInfo.project.name.startsWith('mobile-');
