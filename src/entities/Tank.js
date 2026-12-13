@@ -174,7 +174,13 @@ export class Tank {
         if (this.hp <= 0 || !this._terrain) return;
 
         if (this.buried) {
-            // Stay put under the dirt; get released once the dirt above has been dug away.
+            // A Dirtball can bury a tank, but the responsive control bar remains a hard
+            // playfield boundary. Keep the buried hull inside it even when the bar moves.
+            const safePose = this._keepSupportInsidePlayfield(this.y, this.tilt);
+            this.y = safePose.y;
+            this.tilt = safePose.tilt;
+
+            // Stay under the dirt until the pile above has been dug away.
             if (this._coverY() >= this.y - 2) {
                 this.buried = false;
             } else {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventBus } from '../src/core/EventBus.js';
 import { GameScene } from '../src/scenes/GameScene.js';
 import { Tank } from '../src/entities/Tank.js';
-import { TANK_UI_GAP } from '../src/utils/constants.js';
+import { TANK_HEIGHT, TANK_UI_GAP } from '../src/utils/constants.js';
 
 const FIXED_STEP_MS = 1000 / 60;
 
@@ -180,6 +180,28 @@ test('a deep sloped surface uses a level virtual floor above the bottom controls
                 `level tank support penetrated terrain at column ${x}`
             );
         }
+    });
+});
+
+test('a Dirtball-buried tank stays above the responsive bottom bar', () => {
+    const harness = makeScene({ surfaceY: 165 });
+    const { scene, tank, canvasTop } = harness;
+
+    withBottomBar(() => harness.getBarTop(), () => {
+        // First apply the ordinary playfield clamp, then let a Dirtball bury the tank.
+        scene.update(FIXED_STEP_MS);
+        scene._createDirtMound(tank.x, tank.y - TANK_HEIGHT / 2, 46, 0, false);
+        assert.equal(tank.buried, true, 'the raised Dirtball mound should cover the tank');
+        assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
+        const previousY = tank.y;
+
+        // The responsive control layout grows and moves its top edge upward.
+        harness.setBarTop(160);
+        scene.update(FIXED_STEP_MS);
+
+        assert.equal(tank.buried, true, 'the tank should remain buried while dirt still covers it');
+        assert.ok(tank.y < previousY, 'the buried tank must be lifted to respect the new bar boundary');
+        assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
     });
 });
 
