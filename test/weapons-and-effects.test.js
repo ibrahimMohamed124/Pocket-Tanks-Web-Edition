@@ -216,3 +216,157 @@ test('weapon audio falls back to synthesized cues instead of missing per-weapon 
     audio.playWeaponSound({ sounds: { special: 'missing/special.mp3' } }, 'special');
     assert.deepEqual(cues, ['pew', 'thud', 'ding', 'win']);
 });
+
+
+test('an impact frees its inactive projectile slot for a special weapon fragment', () => {
+    const scene = Object.create(GameScene.prototype);
+    const source = { active: false };
+    scene.projectiles = [
+        ...Array.from({ length: MAX_PROJECTILES - 1 }, () => ({ active: true })),
+        source,
+    ];
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id] };
+
+    const fragment = scene._spawnFreeProjectile(120, 120, '_scatterbit', null, {
+        vx: 1,
+        vy: -2,
+        minTravel: 0,
+    });
+
+    assert.ok(fragment, 'the inactive impact projectile must release one slot immediately');
+    assert.equal(scene._activeProjectileCount(), MAX_PROJECTILES);
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES + 1,
+        'the source is still in the update loop and will be removed by GameScene after its callback');
+});
+
+test('a tank-fired burst releases a projectile object and respects the live-projectile cap', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.projectiles = [
+        { active: false },
+        ...Array.from({ length: MAX_PROJECTILES - 1 }, () => ({ active: true })),
+    ];
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id] };
+    scene._barrelTip = () => ({ x: 100, y: 100 });
+    scene.particles = [];
+    scene._spawnParticle = () => {};
+
+    const tank = { x: 100, y: 100, tilt: 0, angle: 45, power: 50, weapon: 'threeshot' };
+    const projectile = scene._spawnProjectileFromTank(tank, 'threeshot');
+
+    assert.ok(projectile);
+    assert.equal(scene._activeProjectileCount(), MAX_PROJECTILES);
+});
+
+test('custom multi-shot effects request turn completion even when no projectile slot is available', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.eventBus = new EventBus();
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({ active: true }));
+    scene._pendingShots = 0;
+    scene._timeouts = [];
+    scene._weaponUnsubs = [];
+    scene.texts = [];
+    scene.weaponSystem = { playFire() {} };
+    let requestedDelay = null;
+    scene._requestTurnEnd = delay => { requestedDelay = delay; };
+    scene._bindWeaponEvents();
+
+    scene.eventBus.emit('weapon:fireBurst', {
+        tank: { x: 100, y: 100 },
+        weapon: WEAPONS.threeshot,
+        shots: [{ weaponId: 'threeshot', angle: 45, power: 50 }],
+    });
+
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+    assert.equal(requestedDelay, 900,
+        'a rejected burst must still finish its turn instead of leaving controls locked');
+
+    for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
+});
+
+
+test('Crazy Ivan requests turn completion if the projectile cap rejects all fragments', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.eventBus = new EventBus();
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({ active: true }));
+    scene._weaponUnsubs = [];
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id], playSpecial() {} };
+    let requested = false;
+    scene._requestTurnEnd = () => { requested = true; };
+    scene._bindWeaponEvents();
+
+    scene.eventBus.emit('weapon:crazyIvan', {
+        projectile: { x: 120, y: 120, owner: { isP1: true } },
+        target: { x: 180, y: 110 },
+        weapon: WEAPONS.crazyivan,
+    });
+
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+    assert.equal(requested, true);
+    for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
+});
+
+test('Scatter Shot requests turn completion if the projectile cap rejects all fragments', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.eventBus = new EventBus();
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({ active: true }));
+    scene._weaponUnsubs = [];
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id], playSpecial() {} };
+    let requested = false;
+    scene._requestTurnEnd = () => { requested = true; };
+    scene._bindWeaponEvents();
+
+    scene.eventBus.emit('weapon:scatterShot', {
+        projectile: { x: 120, y: 120, owner: { isP1: true } },
+        weapon: WEAPONS.scattershot,
+    });
+
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+    assert.equal(requested, true);
+    for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
+});
+
+
+test('special weapon fragments queue at capacity and spawn as impacts free slots', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({ active: true }));
+    scene._pendingProjectileSpawns = [];
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id] };
+
+    for (let i = 0; i < HAIL_PELLET_COUNT; i++) {
+        assert.equal(
+            scene._spawnFreeProjectile(120 + i, 120, '_hailbit', null, { vx: 0, vy: -2, minTravel: 0 }),
+            null,
+        );
+    }
+    assert.equal(scene._pendingProjectileSpawns.length, HAIL_PELLET_COUNT);
+    assert.equal(scene._activeProjectileCount(), MAX_PROJECTILES);
+
+    // Simulate 160 current projectiles impacting and being removed by GameScene.
+    scene.projectiles.splice(0, HAIL_PELLET_COUNT);
+    assert.equal(scene._drainPendingProjectileSpawns(), HAIL_PELLET_COUNT);
+
+    assert.equal(scene._pendingProjectileSpawns.length, 0);
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+    assert.equal(scene._activeProjectileCount(), MAX_PROJECTILES);
+    assert.ok(scene.projectiles.every(projectile => projectile.typeId !== '_hailbit' || projectile.active));
+});
+
+test('turn advancement waits until queued weapon fragments have been spawned', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.stateManager = { is: state => state === 'animating' };
+    scene._turnEndRequested = true;
+    scene._turnAdvanceScheduled = false;
+    scene.projectiles = [];
+    scene._pendingShots = 0;
+    scene._pendingProjectileSpawns = [{ kind: 'free' }];
+    scene._fireZones = [];
+    let scheduledDelay = null;
+    scene._nextTurnDelayed = delay => { scheduledDelay = delay; };
+
+    scene._maybeAdvanceTurn(900);
+    assert.equal(scheduledDelay, null, 'the turn must wait while queued fragments have not spawned');
+
+    scene._pendingProjectileSpawns = [];
+    scene._maybeAdvanceTurn(900);
+    assert.equal(scheduledDelay, 900, 'turn advancement can be scheduled once the queue is empty');
+});

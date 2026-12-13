@@ -30,6 +30,7 @@ export class GameScene {
         this.terrain = new Terrain(eventBus);
         this.tanks = [];
         this.projectiles = [];
+        this._pendingProjectileSpawns = [];
         this.particles = [];
         this.texts = [];
         this.currentPlayer = 0;
@@ -145,6 +146,7 @@ export class GameScene {
         this.texts = [];
         this._fireZones = [];
         this._pendingShots = 0;
+        this._pendingProjectileSpawns = [];
         this._turnEndRequested = false;
         this._turnAdvanceScheduled = false;
         this.stateManager.transition('playing');
@@ -191,6 +193,10 @@ export class GameScene {
                     }
                 });
                 if (label) this.texts.push(new FloatingText(tank.x, tank.y - 50, label, weapon.color || '#ffffff'));
+                // A burst can be rejected when the projectile cap is saturated. Request
+                // turn completion up front so a weapon never leaves the match stuck waiting
+                // for an impact that will never happen. Active/pending shots still gate it.
+                this._requestTurnEnd(900);
             }),
             this.eventBus.on('weapon:jackhammerBounce', ({ projectile, weapon }) => {
                 projectile.x = Math.max(0, Math.min(this.terrain.width - 1, projectile.x));
@@ -229,6 +235,7 @@ export class GameScene {
                         minTravel: 0,
                     });
                 }
+                this._requestTurnEnd(900);
             }),
             this.eventBus.on('weapon:spider', ({ projectile, weapon }) => {
                 this.weaponSystem.playExplosion(weapon);
@@ -366,6 +373,7 @@ export class GameScene {
                         minTravel: 0,
                     });
                 }
+                this._requestTurnEnd(900);
             }),
             this.eventBus.on('weapon:pineapple', ({ projectile, weapon, target, proximity }) => {
                 this.weaponSystem.playSpecial(weapon);
@@ -442,7 +450,7 @@ export class GameScene {
     _maybeAdvanceTurn(delay = 1000) {
         if (!this.stateManager.is('animating') || !this._turnEndRequested || this._turnAdvanceScheduled) return;
         if (this.projectiles.some(projectile => projectile.active)) return;
-        if (this._pendingShots > 0 || this._fireZones.length > 0) return;
+        if (this._pendingShots > 0 || this._pendingProjectileSpawns?.length > 0 || this._fireZones.length > 0) return;
         this._nextTurnDelayed(delay);
     }
 
@@ -550,16 +558,57 @@ export class GameScene {
         };
     }
 
+    _activeProjectileCount() {
+        // An impact callback runs before _step removes its now-inactive source projectile.
+        // Count only live projectiles so that source's slot can be reused by its fragments.
+        return this.projectiles.reduce(
+            (count, projectile) => count + (projectile && projectile.active !== false ? 1 : 0),
+            0,
+        );
+    }
+
+    _queueProjectileSpawn(request) {
+        this._pendingProjectileSpawns ||= [];
+        this._pendingProjectileSpawns.push(request);
+        return null;
+    }
+
+    _drainPendingProjectileSpawns() {
+        if (!this._pendingProjectileSpawns?.length) return 0;
+        let spawned = 0;
+
+        while (this._pendingProjectileSpawns.length > 0 && this._activeProjectileCount() < MAX_PROJECTILES) {
+            const request = this._pendingProjectileSpawns.shift();
+            const projectile = request.kind === 'tank'
+                ? this._spawnProjectileFromTank(request.tank, request.weaponId, request.angle, request.power, request.options)
+                : this._spawnFreeProjectile(request.x, request.y, request.weaponId, request.owner, request.options);
+
+            if (!projectile) {
+                this._pendingProjectileSpawns.unshift(request);
+                break;
+            }
+            spawned++;
+        }
+
+        return spawned;
+    }
+
     _spawnProjectileFromTank(tank, weaponId, angle = tank.angle, power = tank.power, options = {}) {
-        if (this.projectiles.length >= MAX_PROJECTILES) return null;
+        if (this._activeProjectileCount() >= MAX_PROJECTILES) {
+            return this._queueProjectileSpawn({ kind: 'tank', tank, weaponId, angle, power, options });
+        }
         const tip = this._barrelTip(tank);
         const weapon = this.weaponSystem.getWeapon(weaponId);
         this._spawnParticle(tip.x, tip.y, weapon.color || '#ffffaa', 8);
-        this.projectiles.push(new Projectile(tip.x, tip.y, angle, power, weaponId, weapon, tank, options));
+        const projectile = new Projectile(tip.x, tip.y, angle, power, weaponId, weapon, tank, options);
+        this.projectiles.push(projectile);
+        return projectile;
     }
 
     _spawnFreeProjectile(x, y, weaponId, owner, options = {}) {
-        if (this.projectiles.length >= MAX_PROJECTILES) return null;
+        if (this._activeProjectileCount() >= MAX_PROJECTILES) {
+            return this._queueProjectileSpawn({ kind: 'free', x, y, weaponId, owner, options });
+        }
         const weapon = this.weaponSystem.getWeapon(weaponId);
         const projectile = new Projectile(x, y, 0, 1, weaponId, weapon, owner, options);
         this.projectiles.push(projectile);
@@ -718,6 +767,10 @@ export class GameScene {
                 if (result) this._handleProjectileResult(result);
             }
         }
+
+        // Impact effects can enqueue fragments while the projectile list is at capacity.
+        // Fill newly freed slots after the current reverse iteration, preserving the cap.
+        this._drainPendingProjectileSpawns();
 
         // Particles
         for (let i = this.particles.length - 1; i >= 0; i--) {

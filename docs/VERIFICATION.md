@@ -2,7 +2,8 @@
 
 ## Automated tests
 
-Run with `npm test` on Node.js 22.16.0. Result: **45 passing, 0 failing** (after the GameScene integration and bottom control-bar boundary tests).
+
+Run with `npm test` on Node.js 22.16.0. Result: **53 passing, 0 failing** (after the GameScene integration and bottom control-bar boundary tests).
 
 Coverage includes:
 
@@ -14,6 +15,7 @@ Coverage includes:
 - Tank playfield boundary tests for repeated deep terrain blasts, responsive control-bar resizing, unobstructed terrain above the HUD, airborne landing at the visible playfield limit, and steep slopes transitioning to level support without losing natural tilt on visible terrain.
 - Alternating weapon draft, duplicate prevention, random completion, and selection of 20 unique weapons from the original 30-weapon pool.
 - Tracer angle offsets, terminal Zapper hits, Pineapple proximity splitting, 160 Hail Storm pellets, Homing Worm tunnelling, score-owner propagation, and global projectile/particle caps.
+- Active-projectile capacity is reused as soon as an impact deactivates its source; multi-shot weapons request turn completion even when the projectile cap prevents a shot from spawning.
 - Synthesized weapon sound fallbacks rather than requests for sound files that are absent from the provided archive.
 
 ## Build validation
