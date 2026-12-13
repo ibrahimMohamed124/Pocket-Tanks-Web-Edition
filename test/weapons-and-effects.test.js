@@ -324,3 +324,49 @@ test('Scatter Shot requests turn completion if the projectile cap rejects all fr
     assert.equal(requested, true);
     for (const unsubscribe of scene._weaponUnsubs) unsubscribe();
 });
+
+
+test('special weapon fragments queue at capacity and spawn as impacts free slots', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.projectiles = Array.from({ length: MAX_PROJECTILES }, () => ({ active: true }));
+    scene._pendingProjectileSpawns = [];
+    scene.weaponSystem = { getWeapon: id => WEAPONS[id] };
+
+    for (let i = 0; i < HAIL_PELLET_COUNT; i++) {
+        assert.equal(
+            scene._spawnFreeProjectile(120 + i, 120, '_hailbit', null, { vx: 0, vy: -2, minTravel: 0 }),
+            null,
+        );
+    }
+    assert.equal(scene._pendingProjectileSpawns.length, HAIL_PELLET_COUNT);
+    assert.equal(scene._activeProjectileCount(), MAX_PROJECTILES);
+
+    // Simulate 160 current projectiles impacting and being removed by GameScene.
+    scene.projectiles.splice(0, HAIL_PELLET_COUNT);
+    assert.equal(scene._drainPendingProjectileSpawns(), HAIL_PELLET_COUNT);
+
+    assert.equal(scene._pendingProjectileSpawns.length, 0);
+    assert.equal(scene.projectiles.length, MAX_PROJECTILES);
+    assert.equal(scene._activeProjectileCount(), MAX_PROJECTILES);
+    assert.ok(scene.projectiles.every(projectile => projectile.typeId !== '_hailbit' || projectile.active));
+});
+
+test('turn advancement waits until queued weapon fragments have been spawned', () => {
+    const scene = Object.create(GameScene.prototype);
+    scene.stateManager = { is: state => state === 'animating' };
+    scene._turnEndRequested = true;
+    scene._turnAdvanceScheduled = false;
+    scene.projectiles = [];
+    scene._pendingShots = 0;
+    scene._pendingProjectileSpawns = [{ kind: 'free' }];
+    scene._fireZones = [];
+    let scheduledDelay = null;
+    scene._nextTurnDelayed = delay => { scheduledDelay = delay; };
+
+    scene._maybeAdvanceTurn(900);
+    assert.equal(scheduledDelay, null, 'the turn must wait while queued fragments have not spawned');
+
+    scene._pendingProjectileSpawns = [];
+    scene._maybeAdvanceTurn(900);
+    assert.equal(scheduledDelay, 900, 'turn advancement can be scheduled once the queue is empty');
+});
