@@ -10,28 +10,16 @@ The previous tank solver averaged terrain heights at the left and right ends of 
 
 ## Regression coverage
 
-`test/tank-trench-stability.test.js` includes three checks:
+`test/tank-trench-stability.test.js` covers the trench solver, support-line clearance, normal landing, a grounded tank following a large direct terrain-melt update, and an already-airborne tank continuing to fall.
 
-- Simulates 600 frames in a narrow U-shaped trench and asserts zero grounded/airborne transitions, zero vertical velocity, and less than 0.01 px of vertical drift.
-- Verifies the tank's support line does not penetrate terrain anywhere across the tracks.
-- Drops a tank from above the trench and checks that it lands once and remains stable.
+`test/game-scene-terrain-deformation.test.js` exercises the actual `GameScene.update()` orchestration:
 
-## Terrain deformation
+- Sends a 100ms render-frame delta through `GameScene.update()` and verifies that the fixed-step clock runs five 60Hz simulation steps.
+- Verifies that every step updates terrain melting before tank physics, and that the grounded tank remains on its support pose throughout the crater deformation.
+- Verifies that a tank which started airborne continues falling instead of being attached to the changing surface.
 
-The live terrain can move farther than the two-pixel contact tolerance in a single update
-when `updateMelt` processes a long elapsed interval. Previously, a tank that had been
-grounded was then treated as airborne and gravity tried to catch up with the receding
-surface. The tank could visibly lag behind the ground and appear embedded in it.
+## Fixed-step behavior and scope
 
-`Tank.update()` now remembers whether the tank was grounded before it samples the new
-support pose. If that support has moved down beyond the contact tolerance, the tank stays
-attached to the updated support pose. Tanks that were already airborne are not carried by
-the changing terrain and continue to fall normally.
+The direct `Terrain.updateMelt(100)` unit test is defensive coverage for callers that pass a long interval straight to the terrain. It is not the normal gameplay update path. `GameScene.update()` caps a 100ms render-frame delta to five fixed steps and calls `Terrain.updateMelt(1000 / 60)` immediately before `Tank.update()` in each step. The integration test now protects that real execution order.
 
-Two regression tests cover both sides of this behavior using the real `Terrain` mutation
-and melt methods: a grounded tank follows a crater that recedes by more than two pixels in
-one update, while an airborne tank remains airborne and continues under gravity.
-
-The solver is deterministic for a fixed terrain height map. These are targeted stability
-fixes for narrow-trench contact and moving terrain; they do not claim to reproduce every
-detail of the proprietary original game's suspension or collision physics.
+The solver is deterministic for a fixed terrain height map. These are targeted stability fixes for narrow-trench contact and moving terrain; they do not claim to reproduce every detail of the proprietary original game's suspension or collision physics.
