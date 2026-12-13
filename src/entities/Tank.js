@@ -28,10 +28,41 @@ export class Tank {
         this.buried = false;   // covered by a dirt pile: frozen in place until the dirt is dug away
         this._eventBus = eventBus;
         this._terrain = null; // set by scene
+        this._playfieldBottomY = Infinity; // bottom edge available to the tank, in canvas coordinates
     }
 
     setTerrain(terrain) {
         this._terrain = terrain;
+    }
+
+    setPlayfieldBottomY(bottomY) {
+        this._playfieldBottomY = Number.isFinite(bottomY)
+            ? Math.max(0, bottomY)
+            : Infinity;
+    }
+
+    // Furthest visible point below the tank origin, including its ground shadow and shield.
+    // The canvas rotates the hull with the terrain, so the required clearance depends on tilt.
+    _getVisualBottomExtent(tilt = this.tilt) {
+        const sin = Math.abs(Math.sin(tilt));
+        const cos = Math.abs(Math.cos(tilt));
+        const hullBottom = (TANK_WIDTH / 2) * sin + 5 * cos;
+        const shadowBottom = 6 * cos + Math.hypot((TANK_WIDTH / 2 + 4) * sin, 4 * cos);
+        let extent = Math.max(hullBottom, shadowBottom);
+
+        if (this.shield > 0) {
+            const shieldBottom = -(TANK_HEIGHT / 2) * cos
+                + Math.hypot((TANK_WIDTH / 2 + 12) * sin, (TANK_HEIGHT + 10) * cos)
+                + 2;
+            extent = Math.max(extent, shieldBottom);
+        }
+        return extent;
+    }
+
+    _keepSupportInsidePlayfield(y, tilt) {
+        if (!Number.isFinite(this._playfieldBottomY)) return { y, tilt };
+        const maxAnchorY = this._playfieldBottomY - this._getVisualBottomExtent(tilt);
+        return y > maxAnchorY ? { y: maxAnchorY, tilt } : { y, tilt };
     }
 
     // Final (post-melt) surface height at the tank's centre column.
@@ -70,7 +101,7 @@ export class Tank {
         for (let tx = left; tx <= right; tx++) {
             samples.push({ dx: tx - this.x, y: this._terrainAt(tx) });
         }
-        if (samples.length === 0) return { y: this._terrainAt(this.x), tilt: 0 };
+        if (samples.length === 0) return this._keepSupportInsidePlayfield(this._terrainAt(this.x), 0);
 
         const meanX = samples.reduce((sum, sample) => sum + sample.dx, 0) / samples.length;
         const meanY = samples.reduce((sum, sample) => sum + sample.y, 0) / samples.length;
@@ -93,7 +124,7 @@ export class Tank {
             supportY = Math.min(supportY, sample.y - slope * sample.dx);
         }
 
-        return { y: supportY, tilt: Math.atan(slope) };
+        return this._keepSupportInsidePlayfield(supportY, Math.atan(slope));
     }
 
     settleOnTerrain() {

@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventBus } from '../src/core/EventBus.js';
+import { GameScene } from '../src/scenes/GameScene.js';
+import { Tank } from '../src/entities/Tank.js';
+import { TANK_UI_GAP } from '../src/utils/constants.js';
+
+const FIXED_STEP_MS = 1000 / 60;
+
+function withBottomBar(getTop, callback) {
+    const previousDocument = globalThis.document;
+    globalThis.document = {
+        getElementById(id) {
+            if (id !== 'bottom-bar') return null;
+            return {
+                getBoundingClientRect() {
+                    const top = getTop();
+                    return { top, height: 90, bottom: top + 90, left: 0, right: 600, width: 600 };
+                },
+            };
+        },
+    };
+
+    try {
+        callback();
+    } finally {
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+    }
+}
+
+function makeScene({ surfaceY = 260, canvasTop = 24, height = 313 } = {}) {
+    let barTop = 201;
+    const eventBus = new EventBus();
+    const canvasManager = {
+        width: 600,
+        height,
+        canvas: { getBoundingClientRect: () => ({ top: canvasTop }) },
+        setResizeCallback() {},
+    };
+    const scene = new GameScene(
+        canvasManager,
+        eventBus,
+        { isAny: () => true },
+        { markDirty() {} },
+        {},
+        {},
+        {},
+        {},
+        {}
+    );
+
+    scene.terrain.width = 600;
+    scene.terrain.height = 600;
+    scene.terrain.heightMap = new Array(600).fill(surfaceY);
+    scene.terrain.target = scene.terrain.heightMap.slice();
+    scene.terrain.velocity = new Array(600).fill(0);
+    scene.terrain.grassLine = scene.terrain.heightMap.slice();
+
+    const tank = new Tank(300, '#00f', false, eventBus);
+    tank.setTerrain(scene.terrain);
+    tank.y = surfaceY;
+    tank.grounded = true;
+
+    scene.tanks = [tank];
+    scene.projectiles = [];
+    scene.particles = [];
+    scene.texts = [];
+    scene._fireZones = [];
+    scene._maybeAdvanceTurn = () => {};
+
+    return {
+        scene,
+        tank,
+        terrain: scene.terrain,
+        setBarTop(value) { barTop = value; },
+        getBarTop() { return barTop; },
+        canvasTop,
+    };
+}
+
+function assertTankAboveBar(tank, barTop, canvasTop) {
+    const barTopInCanvas = barTop - canvasTop;
+    const visibleBottom = tank.y + tank._getVisualBottomExtent(tank.tilt);
+    assert.ok(
+        visibleBottom <= barTopInCanvas - TANK_UI_GAP + 0.001,
+        `tank bottom (${visibleBottom.toFixed(2)}px) crossed the control bar (${(barTopInCanvas - TANK_UI_GAP).toFixed(2)}px)`
+    );
+}
+
+test('repeated deep terrain deformation cannot move a grounded tank behind the bottom controls', () => {
+    const harness = makeScene();
+    const { scene, tank, terrain, canvasTop } = harness;
+
+    withBottomBar(() => harness.getBarTop(), () => {
+        // Simulate several large blasts before and during the terrain's melt updates.
+        for (let blast = 0; blast < 8; blast++) {
+            terrain.destroy(300, 245 + blast * 3, 180 + blast * 4);
+        }
+
+        for (let frame = 0; frame < 240; frame++) {
+            scene.update(FIXED_STEP_MS);
+            assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
+        }
+
+        assert.equal(tank.grounded, true);
+        assert.ok(tank.y < 200, 'the tank must remain in the visible playfield instead of following the crater below the HUD');
+    });
+});
+
+test('the tank boundary follows the responsive control bar when its position changes', () => {
+    const harness = makeScene();
+    const { scene, tank, canvasTop } = harness;
+
+    withBottomBar(() => harness.getBarTop(), () => {
+        scene.update(FIXED_STEP_MS);
+        assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
+        const previousY = tank.y;
+
+        // A taller mobile control layout moves the bar upward.
+        harness.setBarTop(171);
+        scene.update(FIXED_STEP_MS);
+
+        assert.ok(tank.y < previousY, 'the tank should move up when the responsive control bar grows');
+        assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
+    });
+});
+
+test('a tank on terrain above the control bar is not unnecessarily lifted', () => {
+    const harness = makeScene({ surfaceY: 120 });
+    const { scene, tank, canvasTop } = harness;
+
+    withBottomBar(() => harness.getBarTop(), () => {
+        scene.update(FIXED_STEP_MS);
+        assert.equal(tank.y, 120);
+        assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
+    });
+});
+
+test('an airborne tank lands on the playfield boundary instead of falling under the controls', () => {
+    const harness = makeScene({ surfaceY: 560 });
+    const { scene, tank, canvasTop } = harness;
+    tank.y = 130;
+    tank.grounded = false;
+
+    withBottomBar(() => harness.getBarTop(), () => {
+        for (let frame = 0; frame < 120; frame++) {
+            scene.update(FIXED_STEP_MS);
+            assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
+        }
+        assert.equal(tank.grounded, true);
+    });
+});

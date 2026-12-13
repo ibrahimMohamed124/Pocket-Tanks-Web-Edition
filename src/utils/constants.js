@@ -10,6 +10,7 @@ export const FUEL_PER_STEP = 10;
 export const MOVE_STEP = 15;
 export const TANK_WIDTH = 40;
 export const TANK_HEIGHT = 15;
+export const TANK_UI_GAP = 2; // Keep the tank's visible bottom edge clear of the control bar.
 export const MAX_PARTICLES = 300;
 export const MAX_PROJECTILES = 240;
 export const HAIL_PELLET_COUNT = 160;
