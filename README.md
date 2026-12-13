@@ -7,7 +7,7 @@ A browser-based, two-player artillery game built with HTML5 Canvas and native Ja
 - Node.js 20 or newer (for the built-in development server, build checks, and tests).
 - A modern browser with JavaScript modules, Canvas 2D, and Web Audio support.
 
-There are no third-party runtime or development dependencies.
+The game has no third-party runtime dependencies. Development browser testing uses the pinned Playwright Test dependency.
 
 ## Run locally
 
@@ -45,6 +45,18 @@ npm test
 ```
 
 Tests use Node's built-in test runner and cover match rules, scoring, weapon drafting, movement limits, fixed-step timing, input gating, special projectile behavior, and particle/projectile caps.
+
+### Browser E2E tests
+
+Install Playwright and its browser engines, then run:
+
+```bash
+npm install
+npx playwright install chromium firefox webkit
+npm run test:e2e
+```
+
+The Playwright suite covers Chromium, Firefox, WebKit, Pixel 7 and iPhone 13 emulation. It checks core gameplay, mobile layout and committed screenshot references. See [docs/PLAYWRIGHT.md](docs/PLAYWRIGHT.md) for coverage and visual-baseline update instructions.
 
 ## Controls
 
