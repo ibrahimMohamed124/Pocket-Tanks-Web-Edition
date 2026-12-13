@@ -24,9 +24,18 @@ Coverage includes:
 
 Both the development server and built preview server were started. The HTML entry point, CSS, main module, all 20 JavaScript modules, and `sounds/ingame.mp3` returned HTTP 200 from the built preview. The development server also returned HTTP 200 for the root page and `src/main.js`.
 
-## Browser limitation
+## Browser E2E and visual verification
 
-A Chromium/Playwright browser run was attempted, including navigation to the locally served app. Chromium rejected local navigation with `ERR_BLOCKED_BY_ADMINISTRATOR` for both `localhost` and `127.0.0.1` (and the local file URL). Therefore an interactive visual playtest could not be completed in that execution environment. The automated tests and HTTP checks do not replace manual browser verification.
+The Playwright CI run on December 13, 2026 completed with **20 passed and 15 intentionally skipped** across the five configured projects:
+
+- Desktop Chromium, Firefox and WebKit ran the gameplay E2E scenarios.
+- Pixel 7 (Chromium) and iPhone 13 (WebKit) ran mobile layout and gameplay coverage.
+- Six committed screenshot references cover the start screen, weapon shop and active gameplay on Desktop Chromium and Pixel 7.
+- The 15 skips are expected: the mobile-only layout suite is skipped on the three desktop projects, and screenshot snapshots are limited to Chromium Desktop and Pixel 7.
+
+The screenshot baseline comparison passed after the initial images were generated and committed. Standard CI runs do not update these baselines automatically; unexpected changes fail the visual assertions.
+
+These are headless browser/device-emulation checks. They do not replace a final hands-on playtest on physical iOS/Android devices or a manual review of the deployed website.
 
 ## Reference basis and scope
 
