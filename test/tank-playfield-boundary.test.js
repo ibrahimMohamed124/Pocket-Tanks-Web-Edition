@@ -151,3 +151,58 @@ test('an airborne tank lands on the playfield boundary instead of falling under 
         assert.equal(tank.grounded, true);
     });
 });
+
+test('a deep sloped surface uses a level virtual floor above the bottom controls', () => {
+    const harness = makeScene({ surfaceY: 220 });
+    const { scene, tank, terrain, canvasTop } = harness;
+    const center = Math.round(tank.x);
+
+    // Model the steep side of a deep crater that continues behind the control bar.
+    terrain.heightMap = Array.from(
+        { length: terrain.width },
+        (_, x) => 220 + (x - center) * 0.5
+    );
+    terrain.target = terrain.heightMap.slice();
+    terrain.grassLine = terrain.heightMap.slice();
+
+    withBottomBar(() => harness.getBarTop(), () => {
+        scene.update(FIXED_STEP_MS);
+
+        assert.equal(tank.grounded, true);
+        assert.equal(tank.tilt, 0, 'the virtual control-bar floor must not inherit the off-screen slope');
+        assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
+
+        const left = Math.ceil(tank.x - 18);
+        const right = Math.floor(tank.x + 18);
+        for (let x = left; x <= right; x++) {
+            assert.ok(
+                tank.y <= terrain.getHeightAt(x) + 0.001,
+                `level tank support penetrated terrain at column ${x}`
+            );
+        }
+    });
+});
+
+test('a steep terrain slope above the controls keeps its natural tank tilt', () => {
+    const harness = makeScene({ surfaceY: 120 });
+    const { scene, tank, terrain, canvasTop } = harness;
+    const center = Math.round(tank.x);
+
+    terrain.heightMap = Array.from(
+        { length: terrain.width },
+        (_, x) => 120 + (x - center) * 0.5
+    );
+    terrain.target = terrain.heightMap.slice();
+    terrain.grassLine = terrain.heightMap.slice();
+
+    withBottomBar(() => harness.getBarTop(), () => {
+        scene.update(FIXED_STEP_MS);
+
+        assert.ok(
+            Math.abs(tank.tilt - Math.atan(0.5)) < 0.001,
+            'normal slopes must retain their fitted support angle'
+        );
+        assertTankAboveBar(tank, harness.getBarTop(), canvasTop);
+    });
+});
+
