@@ -59,10 +59,18 @@ export class Tank {
         return extent;
     }
 
-    _keepSupportInsidePlayfield(y, tilt) {
+    _keepSupportInsidePlayfield(y, tilt, levelSupportY = y) {
         if (!Number.isFinite(this._playfieldBottomY)) return { y, tilt };
+
         const maxAnchorY = this._playfieldBottomY - this._getVisualBottomExtent(tilt);
-        return y > maxAnchorY ? { y: maxAnchorY, tilt } : { y, tilt };
+        if (y <= maxAnchorY) return { y, tilt };
+
+        // The bottom controls act as a level virtual floor when the real terrain
+        // drops out of the visible playfield. Do not preserve a steep terrain tilt
+        // while clamping the tank above that horizontal boundary.
+        const terrainClearanceY = Number.isFinite(levelSupportY) ? levelSupportY : y;
+        const levelMaxAnchorY = this._playfieldBottomY - this._getVisualBottomExtent(0);
+        return { y: Math.min(terrainClearanceY, levelMaxAnchorY), tilt: 0 };
     }
 
     // Final (post-melt) surface height at the tank's centre column.
@@ -120,11 +128,13 @@ export class Tank {
         // Canvas Y increases downwards. The minimum intercept creates a support line
         // that touches the highest terrain point and never cuts through a side wall.
         let supportY = Infinity;
+        let levelSupportY = Infinity;
         for (const sample of samples) {
             supportY = Math.min(supportY, sample.y - slope * sample.dx);
+            levelSupportY = Math.min(levelSupportY, sample.y);
         }
 
-        return this._keepSupportInsidePlayfield(supportY, Math.atan(slope));
+        return this._keepSupportInsidePlayfield(supportY, Math.atan(slope), levelSupportY);
     }
 
     settleOnTerrain() {
